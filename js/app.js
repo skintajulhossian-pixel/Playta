@@ -8,6 +8,7 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   loadUserSession();        /* ← Load session data into profile UI */
+  restoreSavedProfile();    /* ← Bring back the saved Free Fire UID / name (needs js/teams.js) */
   initSplashScreen();
   initHeroCarousel();
   applyAdminGames();        /* ← Build game tiles from Admin Panel → Games (falls back to static tiles) */
@@ -346,6 +347,7 @@ function initWalletAndProfileActions() {
       playerProfile.ffName = name;
       playerProfile.country = country;
       playerProfile.state = state;
+      if (window.PlaytaTeams) window.PlaytaTeams.saveProfile(playerProfile);   /* keep it after a refresh */
 
       showToast('Profile saved!', 'ok');
     });
@@ -440,20 +442,35 @@ function initHeroCarousel() {
    the Close button, or clicking the overlay.
 ─────────────────────────────── */
 function initEligibilityModal() {
-  const heroBanner = document.getElementById('heroBanner');
   const modal = document.getElementById('eligibilityModal');
   const closeX = document.getElementById('eligibilityCloseX');
   const closeBtn = document.getElementById('eligibilityCloseBtn');
 
   function openModal() {
     modal.classList.add('show');
+    /* Draw the player's real team (or the create-team form) inside the box.
+       Does nothing if js/teams.js is not loaded. */
+    if (window.PlaytaTeams) window.PlaytaTeams.open();
   }
 
   function closeModal() {
     modal.classList.remove('show');
   }
 
-  heroBanner.addEventListener('click', openModal);
+  /* EVERY banner slide opens the box (before, only the first one did).
+     A swipe between slides must not open it, so a click only counts when
+     the finger / mouse barely moved since it went down. */
+  let downX = null;
+  const heroTrack = document.getElementById('heroTrack');
+  if (heroTrack) {
+    heroTrack.addEventListener('pointerdown', (e) => { downX = e.clientX; });
+    Array.from(heroTrack.children).forEach((slide) => {
+      slide.addEventListener('click', (e) => {
+        if (downX !== null && Math.abs(e.clientX - downX) > 10) return;
+        openModal();
+      });
+    });
+  }
   closeX.addEventListener('click', closeModal);
   closeBtn.addEventListener('click', closeModal);
 
@@ -511,6 +528,7 @@ function initProfileRequiredPopup() {
     // Save to the same global profile the Profile tab reads/writes
     playerProfile.ffUid = uid;
     playerProfile.ffName = name;
+    if (window.PlaytaTeams) window.PlaytaTeams.saveProfile(playerProfile);   /* keep it after a refresh */
 
     // Keep the Profile page's own inputs in sync, in case it's
     // re-opened later — single source of truth either way.
@@ -570,6 +588,23 @@ const playerProfile = {
   country: '',
   state: ''
 };
+
+/* Brings back the Free Fire UID / in-game name saved on this device, so the
+   profile no longer resets on every refresh (the team eligibility check needs
+   it). Needs js/teams.js, which keeps the saved copy; does nothing without it. */
+function restoreSavedProfile() {
+  if (!window.PlaytaTeams) return;
+  window.PlaytaTeams.loadProfileInto(playerProfile);
+  [
+    ['ffUidInput', playerProfile.ffUid],
+    ['ffNameInput', playerProfile.ffName],
+    ['countrySelect', playerProfile.country],
+    ['stateSelect', playerProfile.state]
+  ].forEach(([id, value]) => {
+    const el = document.getElementById(id);
+    if (el && value) el.value = value;
+  });
+}
 
 function isProfileComplete() {
   return playerProfile.ffUid.trim() !== '' && playerProfile.ffName.trim() !== '';
