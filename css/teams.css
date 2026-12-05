@@ -1,0 +1,234 @@
+/* ═══════════════════════════════════════════════════════════
+   PLAYTA — Teams (Step 1)
+   css/teams.css
+
+   Styles ONLY the new team-box states. It reuses the existing colour
+   variables and the existing .modal-* / .profile-* / .field-err classes
+   from css/style.css, so nothing there is changed.
+   Link it right after css/style.css. To switch the feature off, remove
+   this link and js/teams.js — style.css is untouched.
+═══════════════════════════════════════════════════════════ */
+
+/* ── Team header (name + mode) ── */
+#teamBoxBody .team-head {
+  text-align: center;
+  margin: 0 0 14px;
+}
+
+#teamBoxBody .team-name {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text-0);
+  word-break: break-word;
+}
+
+#teamBoxBody .team-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-2);
+}
+
+/* ── Player rows: leader tag, per-player score, open slots ── */
+#teamBoxBody .modal-player-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#teamBoxBody .team-tag {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--lime);
+  border: 1px solid rgba(57, 255, 20, 0.4);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+#teamBoxBody .team-pscore {
+  flex-shrink: 0;
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+#teamBoxBody .team-slot-open {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+#teamBoxBody .team-avatar-empty {
+  background: transparent;
+  border: 1px dashed var(--border);
+  box-shadow: none;
+}
+
+/* ── NOT ELIGIBLE look (same block as ELIGIBLE, in red) ── */
+#teamBoxBody .modal-status.is-bad .modal-status-icon {
+  color: var(--danger, #ff4d6d);
+  border-color: var(--danger, #ff4d6d);
+  background: rgba(255, 77, 109, 0.1);
+  box-shadow: 0 0 22px rgba(255, 77, 109, 0.25);
+}
+
+#teamBoxBody .modal-status.is-bad .modal-status-text {
+  color: var(--danger, #ff4d6d);
+  text-shadow: 0 0 14px rgba(255, 77, 109, 0.35);
+}
+
+/* ── Reasons list under the status ── */
+#teamBoxBody .team-reasons {
+  list-style: none;
+  margin: -6px 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#teamBoxBody .team-reasons li {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-1);
+  background: var(--bg-1);
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--danger, #ff4d6d);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+/* ── "No team yet" + create form ── */
+#teamBoxBody .team-empty {
+  text-align: center;
+  margin: 0 0 18px;
+}
+
+#teamBoxBody .team-empty-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-0);
+}
+
+#teamBoxBody .team-empty-sub {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+#teamBoxBody .team-hint {
+  margin: 6px 0 16px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+#teamBoxBody .team-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 6px 0 12px;
+}
+
+#teamBoxBody .team-mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 8px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+#teamBoxBody .team-mode-btn.is-on {
+  border-color: rgba(57, 255, 20, 0.6);
+  background: rgba(57, 255, 20, 0.08);
+  color: var(--text-0);
+}
+
+#teamBoxBody .team-mode-name {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+#teamBoxBody .team-mode-size {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+#teamBoxBody .team-create-btn {
+  margin-top: 4px;
+}
+
+/* While the create form is showing, make the bottom "Close" a quiet outline
+   button so only "Create Team" looks like the main action. */
+#eligibilityModal.has-team-form > .modal-box > .modal-close-btn {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  margin-top: 10px;
+}
+
+/* ── Leader tools: disband ── */
+#teamBoxBody .team-danger-btn,
+#teamBoxBody .team-ghost-btn {
+  width: 100%;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  background: transparent;
+}
+
+#teamBoxBody .team-danger-btn {
+  color: var(--danger, #ff4d6d);
+  border: 1px solid rgba(255, 77, 109, 0.5);
+}
+
+#teamBoxBody .team-ghost-btn {
+  color: var(--text-1);
+  border: 1px solid var(--border);
+}
+
+#teamBoxBody .team-disband-ask {
+  margin-bottom: 4px;
+}
+
+#teamBoxBody .team-confirm {
+  background: var(--bg-1);
+  border: 1px solid rgba(255, 77, 109, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-bottom: 4px;
+}
+
+#teamBoxBody .team-confirm-text {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-1);
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+#teamBoxBody .team-confirm-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
