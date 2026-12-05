@@ -14,6 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/teams.css">
 </head>
 <body>
 
@@ -630,35 +631,7 @@
 
     <h2 class="modal-title">My Team Eligibility &amp; Score Check</h2>
 
-    <div class="modal-score">
-      <span class="modal-score-label">Current Team Score</span>
-      <span class="modal-score-value">1250</span>
-    </div>
-
-    <div class="modal-players">
-      <div class="modal-player-row">
-        <div class="modal-player-avatar">G</div>
-        <span class="modal-player-name">GamerOne</span>
-      </div>
-      <div class="modal-player-row">
-        <div class="modal-player-avatar">S</div>
-        <span class="modal-player-name">SniperAlpha</span>
-      </div>
-      <div class="modal-player-row">
-        <div class="modal-player-avatar">E</div>
-        <span class="modal-player-name">EliteFour</span>
-      </div>
-      <div class="modal-player-row">
-        <div class="modal-player-avatar">A</div>
-        <span class="modal-player-name">ApexG</span>
-      </div>
-    </div>
-
-    <div class="modal-status">
-      <div class="modal-status-icon">&#10003;</div>
-      <div class="modal-status-text">ELIGIBLE</div>
-      <div class="modal-status-sub">Team is eligible to join</div>
-    </div>
+    <div id="teamBoxBody"></div>
 
     <button class="modal-close-btn" id="eligibilityCloseBtn">Close</button>
   </div>
@@ -767,6 +740,7 @@
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
+<script src="js/teams.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
