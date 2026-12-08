@@ -163,8 +163,8 @@
   var SESSION_TTL   = 8  * 60 * 60 * 1000;
 
   var ROLE_PERMS = {
-    super_admin: ['dashboard','users','matches','games','results','disputes','withdrawals','transactions','content','tickets','kyc','antifraud','admins','units','analytics','settings'],
-    admin:       ['dashboard','users','matches','games','results','disputes','withdrawals','transactions','tickets','kyc','units','analytics'],
+    super_admin: ['dashboard','users','matches','games','teams','results','disputes','withdrawals','transactions','content','tickets','kyc','antifraud','admins','units','analytics','settings'],
+    admin:       ['dashboard','users','matches','games','teams','results','disputes','withdrawals','transactions','tickets','kyc','units','analytics'],
     moderator:   ['dashboard','matches','tickets','disputes']
   };
 
@@ -489,6 +489,7 @@
       users:        ['Users',            'Manage all registered users'],
       matches:      ['Matches',          'Manage tournaments and matches'],
       games:        ['Games',            'Add, edit and enable or disable games'],
+      teams:        ['Teams',            'Solo, Duo and Squad teams, scores and rules'],
       results:      ['Match Results',    'Verify and settle match results'],
       disputes:     ['Disputes',         'Handle player reports and disputes'],
       withdrawals:  ['Withdrawals',      'Process withdrawal requests'],
@@ -1591,14 +1592,23 @@
   ───────────────────────────────────────── */
   var dangerCallback = null;
 
-  function confirmDangerAction(message, callback) {
+  /* opts.askReason = true also asks for a written reason; the callback then
+     receives it as its first argument. Existing callers pass no opts and
+     behave exactly as before. */
+  var dangerNeedsReason = false;
+  function confirmDangerAction(message, callback, opts) {
     dangerCallback = callback;
+    dangerNeedsReason = !!(opts && opts.askReason);
     var modal = document.getElementById('dangerModal');
     var msg   = document.getElementById('dangerMsg');
     var pass  = document.getElementById('dangerPassword');
     var err   = document.getElementById('dangerError');
+    var rGrp  = document.getElementById('dangerReasonGroup');
+    var rInp  = document.getElementById('dangerReason');
     if (msg)  msg.textContent = message;
     if (pass) pass.value = '';
+    if (rInp) rInp.value = '';
+    if (rGrp) rGrp.style.display = dangerNeedsReason ? '' : 'none';
     if (err)  err.classList.add('hidden');
     if (modal) modal.classList.remove('hidden');
   }
@@ -1609,9 +1619,14 @@
       var sess    = lsGet(SESSION_KEY);
       var account = getAdminAccounts().find(function(a){return a.email===(sess||{}).email&&a.password===pass;});
       var errEl   = document.getElementById('dangerError');
+      var reason  = '';
+      if (dangerNeedsReason) {
+        reason = String((document.getElementById('dangerReason') || {}).value || '').trim();
+        if (!reason) { if(errEl){errEl.textContent='Please enter a reason.';errEl.classList.remove('hidden');} return; }
+      }
       if (!account) { if(errEl){errEl.textContent='Incorrect password.';errEl.classList.remove('hidden');} return; }
       document.getElementById('dangerModal').classList.add('hidden');
-      if (dangerCallback) { dangerCallback(); dangerCallback = null; }
+      if (dangerCallback) { var cb = dangerCallback; dangerCallback = null; cb(reason); }
     }
     if (e.target.id==='dangerModal'||e.target.closest('#cancelDangerModal')||e.target.closest('#closeDangerModal')) {
       var dm=document.getElementById('dangerModal'); if(dm)dm.classList.add('hidden');
@@ -2246,6 +2261,17 @@
   }
 
   window.renderAuditLogs = renderAuditLogs;
+
+  /* Small toolbox for admin add-on files such as admin/teams-admin.js. */
+  window.PlaytaAdmin = {
+    confirmDanger: confirmDangerAction,
+    toast: showToast,
+    audit: function (action, details, success) {
+      var s = lsGet(SESSION_KEY) || {};
+      logAudit(action, s.email, s.role, details, success);
+    },
+    session: function () { return lsGet(SESSION_KEY); }
+  };
 
   /* ─────────────────────────────────────────
      INIT
