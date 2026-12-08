@@ -856,6 +856,7 @@
     sessionUser, findUser, ensureRegistered, displayName,
     getProfile, profileOk, isBlocked, getBlockedMap, getAdjustMap,
     /* admin only */
+    validateTeamName: (raw, ignoreTeamId) => validateName(raw, getSettings(), ignoreTeamId),
     saveSettings, adminDisband, adminRename, adminRemoveMember,
     setScoreAdjust, blockUser, unblockUser,
     Store, KEY
