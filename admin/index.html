@@ -6,6 +6,38 @@
   <title>PLAYTA — Admin Panel</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style id="teamsAdminStyles">
+/* Teams admin (admin/teams-admin.js). Only the few things the existing admin CSS does not already cover. */
+#dangerModal{z-index:600}   /* password dialog must sit above the team window (modal-overlay is 500) */
+#section-teams .toggle-switch{display:inline-block;vertical-align:middle}
+.tm-name{font-weight:600;color:var(--t0);word-break:break-word}
+.tm-sub{font-size:11px;color:var(--t1);font-family:monospace;word-break:break-all}
+.tm-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px}
+.tm-card h3{font-size:14px;margin:0 0 4px;color:var(--t0)}
+.tm-note{font-size:12px;line-height:1.5;color:var(--t1);margin:0 0 12px}
+.tm-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)}
+.tm-row:last-child{border-bottom:none}
+.tm-row-label{font-size:13px;color:var(--t0)}
+.tm-row-hint{font-size:11px;color:var(--t1);margin-top:2px}
+.tm-inline{display:flex;align-items:center;gap:10px}
+.tm-inline .mf-input{flex:1;min-width:0}
+.tm-num{width:84px;text-align:center}
+.tm-statgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.tm-stat{background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:10px 6px;text-align:center}
+.tm-stat b{display:block;font-size:17px;color:var(--t0)}
+.tm-stat span{font-size:11px;color:var(--t1)}
+.tm-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.tm-flags{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.tm-flag{font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;border:1px solid var(--border);color:var(--t1)}
+.tm-flag.bad{color:var(--red);border-color:rgba(255,76,76,.5)}
+.tm-flag.good{color:var(--green);border-color:rgba(17,255,102,.4)}
+.tm-reasons{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.tm-reasons li{font-size:12px;color:var(--t1);background:var(--card2);border:1px solid var(--border);border-left:3px solid var(--red);border-radius:8px;padding:7px 10px}
+.tm-kv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
+.tm-kv span:first-child{color:var(--t1)}
+.tm-memrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.tm-history{font-size:12px;color:var(--t1);margin:8px 0 0;padding-left:16px}
+</style>
 </head>
 <body>
 
@@ -184,6 +216,10 @@
       <a class="nav-item" data-section="games">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M12 12h.01"/><path d="M7 12h.01"/><path d="M17 12h.01"/><path d="M12 9v6"/></svg>
         <span>Games</span>
+      </a>
+      <a class="nav-item" data-section="teams">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="6" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M12 9v3M9.5 15 11 12M14.5 15 13 12"/></svg>
+        <span>Teams</span>
       </a>
       <a class="nav-item" data-section="results">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/></svg>
@@ -838,6 +874,144 @@
         </div>
       </section>
 
+      <!-- ═══════════ TEAMS ═══════════ -->
+      <section id="section-teams" class="cs">
+        <div class="stats-grid mini" style="margin-bottom:16px">
+          <div class="stat-card sc-green"><div class="sc-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="6" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M12 9v3M9.5 15 11 12M14.5 15 13 12"/></svg></div><div class="sc-info"><p class="sc-label">Active Teams</p><h2 class="sc-value" id="tmActive">0</h2></div></div>
+          <div class="stat-card sc-cyan"><div class="sc-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg></div><div class="sc-info"><p class="sc-label">Eligible Now</p><h2 class="sc-value" id="tmEligible">0</h2></div></div>
+          <div class="stat-card sc-orange"><div class="sc-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div><div class="sc-info"><p class="sc-label">Not Eligible</p><h2 class="sc-value" id="tmNotEligible">0</h2></div></div>
+          <div class="stat-card sc-red"><div class="sc-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.9" y1="4.9" x2="19.1" y2="19.1"/></svg></div><div class="sc-info"><p class="sc-label">Blocked Players</p><h2 class="sc-value" id="tmBlockedCount">0</h2></div></div>
+        </div>
+
+        <div class="feat-tabs">
+          <button class="ft-btn active" data-tab="teams-tab-list">Teams</button>
+          <button class="ft-btn" data-tab="teams-tab-settings">Settings</button>
+          <button class="ft-btn" data-tab="teams-tab-players">Players</button>
+        </div>
+
+        <!-- ── Teams list ── -->
+        <div id="teams-tab-list" class="feat-tab-content active">
+          <div class="section-toolbar">
+            <div class="st-left">
+              <div class="st-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input type="text" id="tmSearch" placeholder="Search team or player..."></div>
+              <select class="st-filter" id="tmModeFilter">
+                <option value="all">All types</option><option value="solo">Solo</option><option value="duo">Duo</option><option value="squad">Squad</option>
+              </select>
+              <select class="st-filter" id="tmStatusFilter">
+                <option value="active">Active</option><option value="disbanded">Disbanded</option><option value="all">All</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-card full">
+            <div class="tc-header"><h3>Teams</h3><span class="badge badge-active" id="tmCountBadge">0 teams</span></div>
+            <div style="overflow-x:auto">
+            <table class="admin-table">
+              <thead><tr><th>Team</th><th>Type</th><th>Leader</th><th>Players</th><th>Score</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody id="tmTeamsBody"></tbody>
+            </table>
+            </div>
+            <div class="table-empty hidden" id="tmNoTeams"><p>No teams to show</p></div>
+          </div>
+        </div>
+
+        <!-- ── Settings ── -->
+        <div id="teams-tab-settings" class="feat-tab-content">
+          <div class="tm-card">
+            <h3>Teams feature</h3>
+            <p class="tm-note">Changes reach players the next time they open the team box. Teams that already exist keep their current size.</p>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Teams on / off</div><div class="tm-row-hint">Off hides team creation for every player.</div></div>
+            <div class="tm-inline"><label class="toggle-switch"><input type="checkbox" id="tmsEnabled"><span class="toggle-slider"></span></label></div>
+          </div>
+          </div>
+          <div class="tm-card">
+            <h3>Team types</h3>
+            <p class="tm-note">Choose which types players can create, and how many players Duo and Squad hold.</p>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Solo</div><div class="tm-row-hint">Always 1 player. Uses the player&#39;s own in-game name.</div></div>
+            <div class="tm-inline"><label class="toggle-switch"><input type="checkbox" id="tmsModeSolo"><span class="toggle-slider"></span></label></div>
+          </div>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Duo</div><div class="tm-row-hint">Players per Duo team (2 to 6).</div></div>
+            <div class="tm-inline"><input type="number" class="mf-input tm-num" id="tmsSizeDuo" min="2" max="6" step="1"><label class="toggle-switch"><input type="checkbox" id="tmsModeDuo"><span class="toggle-slider"></span></label></div>
+          </div>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Squad</div><div class="tm-row-hint">Players per Squad team (2 to 6).</div></div>
+            <div class="tm-inline"><input type="number" class="mf-input tm-num" id="tmsSizeSquad" min="2" max="6" step="1"><label class="toggle-switch"><input type="checkbox" id="tmsModeSquad"><span class="toggle-slider"></span></label></div>
+          </div>
+          </div>
+          <div class="tm-card">
+            <h3>Team name length</h3>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Shortest name</div><div class="tm-row-hint">Characters, 1 to 10.</div></div>
+            <input type="number" class="mf-input tm-num" id="tmsNameMin" min="1" max="10" step="1">
+          </div>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Longest name</div><div class="tm-row-hint">Characters, 5 to 30.</div></div>
+            <input type="number" class="mf-input tm-num" id="tmsNameMax" min="5" max="30" step="1">
+          </div>
+          </div>
+          <div class="tm-card">
+            <h3>Score</h3>
+            <p class="tm-note">Player score = kills &times; A + tournaments &times; B + wins &times; C, counted from approved results. Team score = all members added together.</p>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Points per kill (A)</div><div class="tm-row-hint">0 to 1000.</div></div>
+            <input type="number" class="mf-input tm-num" id="tmsWKill" min="0" max="1000" step="any">
+          </div>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Points per tournament played (B)</div><div class="tm-row-hint">0 to 1000.</div></div>
+            <input type="number" class="mf-input tm-num" id="tmsWTournament" min="0" max="1000" step="any">
+          </div>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Points per win (C)</div><div class="tm-row-hint">Rank 1 results. 0 to 1000.</div></div>
+            <input type="number" class="mf-input tm-num" id="tmsWWin" min="0" max="1000" step="any">
+          </div>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Max team score</div><div class="tm-row-hint">0 means no limit. A team above this is not eligible.</div></div>
+            <input type="number" class="mf-input tm-num" id="tmsMaxScore" min="0" max="10000000" step="any">
+          </div>
+          </div>
+          <div id="tmsError" class="login-error hidden"></div>
+          <div class="tm-actions">
+            <button class="btn-primary-sm" id="tmsSaveBtn">Save settings</button>
+            <button class="btn-cancel" id="tmsResetBtn">Discard changes</button>
+          </div>
+        </div>
+
+        <!-- ── Players ── -->
+        <div id="teams-tab-players" class="feat-tab-content">
+          <div class="tm-card">
+            <h3>Find a player</h3>
+            <p class="tm-note">Look up a registered player by username to see their score, change it, or block them from teams.</p>
+            <div class="tm-inline">
+              <input type="text" class="mf-input" id="tmPlayerSearch" placeholder="username, e.g. arjun1000" autocomplete="off">
+              <button class="btn-primary-sm" id="tmPlayerLookup">Find</button>
+            </div>
+            <div id="tmPlayerCard"></div>
+          </div>
+          <div class="table-card full">
+            <div class="tc-header"><h3>Blocked from teams</h3><span class="badge badge-banned" id="tmBlockedBadge">0</span></div>
+            <div style="overflow-x:auto">
+            <table class="admin-table">
+              <thead><tr><th>Player</th><th>Reason</th><th>By</th><th>Date</th><th>Action</th></tr></thead>
+              <tbody id="tmBlockedBody"></tbody>
+            </table>
+            </div>
+            <div class="table-empty hidden" id="tmNoBlocked"><p>No blocked players</p></div>
+          </div>
+          <div class="table-card full" style="margin-top:16px">
+            <div class="tc-header"><h3>Score changes</h3><span class="badge badge-active" id="tmAdjustBadge">0</span></div>
+            <div style="overflow-x:auto">
+            <table class="admin-table">
+              <thead><tr><th>Player</th><th>Total</th><th>Last reason</th><th>By</th><th>Date</th></tr></thead>
+              <tbody id="tmAdjustBody"></tbody>
+            </table>
+            </div>
+            <div class="table-empty hidden" id="tmNoAdjust"><p>No manual score changes</p></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ═══════════ RESULTS ═══════════ -->
       <section id="section-results" class="cs">
         <div class="feat-tabs">
@@ -1295,6 +1469,7 @@
     <div class="modal-header"><h3 style="color:var(--red)">⚠️ Confirm Dangerous Action</h3><button class="modal-close" id="closeDangerModal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
     <div class="modal-body">
       <p id="dangerMsg" style="color:var(--t1);line-height:1.6;margin-bottom:16px"></p>
+      <div class="mf-group full" id="dangerReasonGroup" style="display:none"><label>Reason (saved in the audit log)</label><input type="text" class="mf-input" id="dangerReason" maxlength="200" placeholder="Why are you doing this?"></div>
       <div class="mf-group full"><label>Enter your admin password to confirm</label><input type="password" class="mf-input" id="dangerPassword" placeholder="Your admin password"></div>
       <div id="dangerError" class="login-error hidden"></div>
     </div>
@@ -1305,7 +1480,12 @@
   </div>
 </div>
 
+<!-- Small pop-up message ("Team disbanded", "Match created"...). admin.js showToast() writes into this. -->
+<div id="adminToast" class="admin-toast hidden"></div>
+
 <script src="admin.js"></script>
+<script src="../js/teams.js"></script>
+<script src="teams-admin.js"></script>
 
 <!-- Game CMS — localStorage based (no Firebase needed yet) -->
 <script>
