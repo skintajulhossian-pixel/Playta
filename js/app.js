@@ -303,7 +303,12 @@ function initHeaderActions() {
   });
 
   bellBtn.addEventListener('click', () => {
-    showToast('No new notifications.');
+    /* Inbox (team invites): Received / Sent. Empty state says "No new notifications." */
+    if (window.PlaytaTeams && typeof window.PlaytaTeams.openInbox === 'function') {
+      window.PlaytaTeams.openInbox();
+    } else {
+      showToast('No new notifications.');
+    }
   });
 }
 
