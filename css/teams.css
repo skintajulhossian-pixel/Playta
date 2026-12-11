@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   PLAYTA — Teams (Step 1)
+   PLAYTA — Teams (Step 1 + Step 2: invites and inbox)
    css/teams.css
 
    Styles ONLY the new team-box states. It reuses the existing colour
@@ -232,3 +232,196 @@
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
+
+/* ═══════════════════════════════════════════════════════════
+   STEP 2 — Invites, Inbox, bell badge
+   Same colour variables as the rest of the app; no new colours.
+═══════════════════════════════════════════════════════════ */
+
+/* ── Bell badge (#mailCount, made by js/teams.js) ── */
+#bellBtn .mail-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--grad);
+  color: #08120a;
+  font-family: var(--font-display);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 8px rgba(0, 255, 255, 0.45);
+}
+#bellBtn .mail-count.is-on { display: flex; }
+#bellBtn.has-mail .dot-badge { display: none; }
+
+/* ── "You have N invites" strip in the no-team view ── */
+#teamBoxBody .team-invite-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--grad-soft);
+  border: 1px solid rgba(57, 255, 20, 0.4);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-0);
+}
+#teamBoxBody .team-link-btn {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  padding: 4px 2px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cyan);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* ── Live hint under the invite box ── */
+#teamBoxBody .team-invite-hint { min-height: 16px; margin: -6px 0 10px; }
+#teamBoxBody .team-hint.is-ok { color: var(--lime); }
+#teamBoxBody .team-hint.is-bad { color: var(--danger, #ff4d6d); }
+
+#teamBoxBody .team-section { margin: 4px 0 16px; }
+#teamBoxBody .team-pending-label { margin-top: 6px; }
+#teamBoxBody .team-pick-hint { margin: -8px 0 16px; text-align: center; }
+
+/* ── Tap a player (leader only) ── */
+#teamBoxBody .team-pick { cursor: pointer; }
+#teamBoxBody .team-pick.is-sel {
+  border-color: rgba(57, 255, 20, 0.6);
+  background: rgba(57, 255, 20, 0.08);
+}
+#teamBoxBody .team-panel {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin: -6px 0 18px;
+}
+#teamBoxBody .team-panel-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-0);
+  margin-bottom: 10px;
+  text-align: center;
+  word-break: break-word;
+}
+#teamBoxBody .team-panel-title span { color: var(--text-2); font-weight: 600; }
+
+/* ── Pending invites list inside the team box ── */
+#teamBoxBody .team-pending { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+#teamBoxBody .team-pending-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-1);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+}
+#teamBoxBody .team-pending-who { flex: 1; min-width: 0; }
+#teamBoxBody .team-pending-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#teamBoxBody .team-pending-sub { font-size: 11.5px; color: var(--text-2); }
+#teamBoxBody .team-mini { width: auto; flex-shrink: 0; padding: 8px 12px; font-size: 12.5px; }
+
+/* ═══════════ INBOX (bell) ═══════════ */
+#inboxModal .modal-close-btn {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  margin-top: 10px;
+}
+
+#inboxModal .inbox-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+#inboxModal .inbox-tab {
+  padding: 10px 8px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+#inboxModal .inbox-tab.is-on {
+  border-color: rgba(57, 255, 20, 0.6);
+  background: rgba(57, 255, 20, 0.08);
+  color: var(--text-0);
+}
+
+#inboxModal .team-empty { text-align: center; margin: 0 0 18px; }
+#inboxModal .team-empty-sub { margin-top: 6px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+
+#inboxModal .inbox-item {
+  background: var(--bg-1);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 11px 12px;
+  margin-bottom: 8px;
+}
+#inboxModal .inbox-item.is-pending { border-color: rgba(57, 255, 20, 0.35); }
+#inboxModal .inbox-item.is-done { opacity: 0.75; }
+#inboxModal .inbox-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+#inboxModal .inbox-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-0);
+  word-break: break-word;
+}
+#inboxModal .inbox-mode { font-size: 11px; font-weight: 600; color: var(--text-2); margin-left: 4px; }
+#inboxModal .inbox-sub { margin-top: 4px; font-size: 12px; line-height: 1.4; color: var(--text-2); word-break: break-word; }
+#inboxModal .inbox-status {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+#inboxModal .inbox-status.is-pending,
+#inboxModal .inbox-status.is-accepted { color: var(--lime); border-color: rgba(57, 255, 20, 0.4); }
+#inboxModal .inbox-status.is-declined,
+#inboxModal .inbox-status.is-cancelled { color: var(--danger, #ff4d6d); border-color: rgba(255, 77, 109, 0.4); }
+
+#inboxModal .inbox-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+#inboxModal .inbox-actions.is-one { grid-template-columns: 1fr; }
+#inboxModal .inbox-btn {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+#inboxModal .inbox-btn.is-yes { background: var(--grad); border: none; color: #08120a; }
+#inboxModal .inbox-btn.is-no { background: transparent; border: 1px solid var(--border); color: var(--text-1); }
