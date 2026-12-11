@@ -10,6 +10,7 @@
 
    The player app calls:
      PlaytaTeams.open()             when the banner "team box" opens
+     PlaytaTeams.openInbox()        when the bell button is tapped (Inbox: Received / Sent)
      PlaytaTeams.saveProfile(p)     after the player saves UID / in-game name
      PlaytaTeams.loadProfileInto(p) on page load (profile survives a refresh)
    The admin panel calls the "ADMIN" functions near the bottom.
@@ -22,6 +23,7 @@
      playta_results         admin-approved match results (the score source)
      playta_score_adjust    { username: { points, history[] } }  admin changes
      playta_team_blocked    { username: { reason, by, at } }     admin blocks
+     playta_team_requests   team invites (Step 2): pending / accepted / declined / cancelled / expired
 
    Every read and write goes through the `Store` object below. Moving to
    Firebase later means replacing that one object, not the screens.
@@ -37,6 +39,7 @@
     results:  'playta_results',
     adjust:   'playta_score_adjust',
     blocked:  'playta_team_blocked',
+    requests: 'playta_team_requests',
     session:  'playta_user_sess'
   };
 
@@ -52,7 +55,8 @@
     nameMin:      3,
     nameMax:      16,
     weights:      { kill: 10, tournament: 25, win: 50 },
-    maxTeamScore: 0                      /* 0 = no limit */
+    maxTeamScore: 0,                     /* 0 = no limit */
+    requestExpiryHours: 24               /* invites expire after this many hours (1-168) */
   };
 
   /* ───────────────────────────────
@@ -148,7 +152,8 @@
         tournament: clampNum(weights.tournament, DEFAULTS.weights.tournament, 0, 1000),
         win:        clampNum(weights.win,        DEFAULTS.weights.win,        0, 1000)
       },
-      maxTeamScore: clampNum(o.maxTeamScore, DEFAULTS.maxTeamScore, 0, 10000000)
+      maxTeamScore: clampNum(o.maxTeamScore, DEFAULTS.maxTeamScore, 0, 10000000),
+      requestExpiryHours: Math.round(clampNum(o.requestExpiryHours, DEFAULTS.requestExpiryHours, 1, 168))
     };
   }
 
@@ -181,7 +186,8 @@
         tournament: num(pw.tournament, cur.weights.tournament),
         win:        num(pw.win,        cur.weights.win)
       },
-      maxTeamScore: num(p.maxTeamScore, cur.maxTeamScore)
+      maxTeamScore: num(p.maxTeamScore, cur.maxTeamScore),
+      requestExpiryHours: num(p.requestExpiryHours, cur.requestExpiryHours)
     };
 
     const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
@@ -196,6 +202,7 @@
     if (!isNum(next.weights.tournament, 0, 1000)) return fail('Points per tournament must be between 0 and 1000.');
     if (!isNum(next.weights.win, 0, 1000))        return fail('Points per win must be between 0 and 1000.');
     if (!isNum(next.maxTeamScore, 0, 10000000))   return fail('Max team score must be 0 (no limit) or a positive number.');
+    if (!isInt(next.requestExpiryHours, 1, 168)) return fail('Invite expiry must be a whole number of hours from 1 to 168.');
     if (next.teamsEnabled && !(next.modes.solo || next.modes.duo || next.modes.squad)) {
       return fail('Keep at least one team type switched on, or switch the Teams feature off.');
     }
@@ -447,6 +454,10 @@
     list.push(team);
     if (!Store.write(KEY.teams, list)) return fail('Could not save the team (device storage may be full).');
 
+    /* the player now has a team: invites sent to them earlier are void */
+    const reqs = readRequestsRaw();
+    if (cancelPendingWhere(reqs, (r) => r.to === me.key, 'player created own team')) Store.write(KEY.requests, reqs);
+
     announce('created', { teamId: team.id });
     return { ok: true, team };
   }
@@ -468,7 +479,299 @@
     team.updatedAt = now;
 
     if (!Store.write(KEY.teams, list)) return fail('Could not save the change. Please try again.');
+    cancelTeamInvites(teamId, 'team disbanded');
     announce('disbanded', { teamId });
+    return { ok: true };
+  }
+
+  /* ───────────────────────────────
+     INVITES  (Step 2)
+     A Duo / Squad leader invites a registered player by username.
+     The invited player answers in the Inbox (the bell button).
+       status:  pending -> accepted | declined | cancelled | expired
+     Saved in playta_team_requests. The expiry time is an admin setting
+     (Admin -> Teams -> Settings -> "Invite expires after").
+     NOTE: with localStorage an invite can only reach a player who uses the
+     SAME phone / browser. Reaching other phones needs Firebase (Step 4).
+  ─────────────────────────────── */
+  function readRequestsRaw() {
+    const r = Store.read(KEY.requests, []);
+    return Array.isArray(r) ? r : [];
+  }
+
+  function getRequests() {
+    return readRequestsRaw().filter((r) => r && typeof r === 'object' && r.type === 'invite' && typeof r.id === 'string');
+  }
+
+  function newRequestId() {
+    return 'REQ-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+  }
+
+  function resolveRequest(r, status, by, why) {
+    const now = Date.now();
+    r.status = status;
+    r.resolvedAt = now;
+    r.updatedAt = now;
+    if (by) r.resolvedBy = String(by);
+    if (why) r.resolveReason = String(why);
+  }
+
+  /* Cancels every pending request that matches `test`. Returns how many.
+     The caller saves the list. */
+  function cancelPendingWhere(list, test, why) {
+    let n = 0;
+    list.forEach((r) => {
+      if (r && r.status === 'pending' && test(r)) {
+        resolveRequest(r, 'cancelled', null, why);
+        n += 1;
+      }
+    });
+    return n;
+  }
+
+  function cancelTeamInvites(teamId, why) {
+    const list = readRequestsRaw();
+    const n = cancelPendingWhere(list, (r) => r.teamId === teamId, why);
+    if (n) Store.write(KEY.requests, list);
+    return n;
+  }
+
+  /* Pending invites past their time become "expired" (and stay in the list
+     as history). Cheap to call: it only writes when something changed. */
+  function sweepExpired() {
+    const list = readRequestsRaw();
+    const now = Date.now();
+    let changed = false;
+    list.forEach((r) => {
+      if (r && r.status === 'pending' && Number(r.expiresAt) <= now) {
+        resolveRequest(r, 'expired', null, 'not answered in time');
+        changed = true;
+      }
+    });
+    if (changed) Store.write(KEY.requests, list);
+    return changed;
+  }
+
+  function pendingInvitesTo(key) {
+    sweepExpired();
+    return getRequests().filter((r) => r.status === 'pending' && r.to === key);
+  }
+
+  function pendingInvitesFor(teamId) {
+    sweepExpired();
+    return getRequests().filter((r) => r.status === 'pending' && r.teamId === teamId);
+  }
+
+  /* free slots = size - members - pending invites */
+  function freeSlots(team) {
+    const size = Number(team.size) || 0;
+    return Math.max(0, size - team.members.length - pendingInvitesFor(team.id).length);
+  }
+
+  function inviteKey(raw) {
+    return normKey(String(raw == null ? '' : raw).replace(/^\s*@/, ''));
+  }
+
+  /* Can this username be invited into `team` by `me`? Used for the live hint
+     while typing AND again when the invite is really sent. */
+  function checkInviteTarget(raw, team, me) {
+    const key = inviteKey(raw);
+    if (!key) return fail('Enter a username.');
+    if (key === me.key) return fail('You cannot invite yourself.');
+    const user = findUser(key);
+    if (!user) return fail('No registered player with that username.');
+    if (user.status === 'banned' || isBlocked(key)) return fail('@' + key + ' cannot be invited.');
+    if (teamOf(key)) return fail('@' + key + ' is already in a team.');
+    const dup = pendingInvitesFor(team.id).some((r) => r.to === key);
+    if (dup) return fail('You already invited @' + key + '. Wait for the answer.');
+    return { ok: true, key, user, name: displayName(key) };
+  }
+
+  /* Common checks for a logged-in player who wants to use teams. */
+  function guardPlayer(me, settings) {
+    if (!settings.teamsEnabled) return fail('Teams are switched off right now.');
+    if (!me) return fail('Please log in first.');
+    if (!ensureRegistered(me)) return fail('Could not save your player record. Please try again.');
+    const user = findUser(me.key);
+    if (user && user.status === 'banned') return fail('Your account is not allowed to use teams.');
+    if (isBlocked(me.key)) return fail('You are not allowed to use teams. Please contact support.');
+    return null;
+  }
+
+  function sendInvite(toRaw) {
+    sweepExpired();
+    const settings = getSettings();
+    const me = sessionUser();
+    const bad = guardPlayer(me, settings);
+    if (bad) return bad;
+
+    const team = teamOf(me.key);
+    if (!team) return fail('Create a Duo or Squad team first.');
+    if (team.mode === 'solo') return fail('A Solo entry cannot invite players.');
+    if (team.leader !== me.key) return fail('Only the team leader can invite players.');
+    if (!settings.modes[team.mode]) return fail('This team type is not available right now.');
+
+    const target = checkInviteTarget(toRaw, team, me);
+    if (!target.ok) return target;
+
+    const size = Number(team.size) || 0;
+    if (team.members.length >= size) return fail('Your team is already full.');
+    if (freeSlots(team) < 1) return fail('Every open slot already has a pending invite. Cancel one first.');
+
+    const now = Date.now();
+    const req = {
+      id: newRequestId(),
+      type: 'invite',
+      teamId: team.id,
+      teamName: team.name,
+      teamMode: team.mode,
+      from: me.key,
+      to: target.key,
+      status: 'pending',
+      createdAt: now,
+      expiresAt: now + settings.requestExpiryHours * 3600000,
+      updatedAt: now
+    };
+    const list = readRequestsRaw();
+    list.push(req);
+    if (!Store.write(KEY.requests, list)) return fail('Could not save the invite (device storage may be full).');
+
+    announce('invite-sent', { teamId: team.id, to: target.key });
+    return { ok: true, request: req };
+  }
+
+  /* The team leader cancels a pending invite. */
+  function cancelInvite(id) {
+    sweepExpired();
+    const me = sessionUser();
+    if (!me) return fail('Please log in first.');
+    const list = readRequestsRaw();
+    const r = list.find((x) => x && x.id === id && x.type === 'invite');
+    if (!r) return fail('Invite not found.');
+    if (r.status !== 'pending') return fail('This invite is no longer pending.');
+    const team = activeTeams().find((t) => t.id === r.teamId);
+    if (!team || team.leader !== me.key) return fail('Only the team leader can cancel this invite.');
+    resolveRequest(r, 'cancelled', me.key, 'cancelled by the leader');
+    if (!Store.write(KEY.requests, list)) return fail('Could not save the change. Please try again.');
+    announce('invite-cancelled', { teamId: r.teamId });
+    return { ok: true };
+  }
+
+  /* The invited player accepts (true) or declines (false). */
+  function respondInvite(id, accept) {
+    sweepExpired();
+    const me = sessionUser();
+    if (!me) return fail('Please log in first.');
+
+    const reqs = readRequestsRaw();
+    const r = reqs.find((x) => x && x.id === id && x.type === 'invite');
+    if (!r) return fail('Invite not found.');
+    if (r.to !== me.key) return fail('This invite is not for you.');
+    if (r.status === 'expired') return fail('This invite has expired.');
+    if (r.status !== 'pending') return fail('This invite is no longer available.');
+
+    if (!accept) {
+      resolveRequest(r, 'declined', me.key);
+      if (!Store.write(KEY.requests, reqs)) return fail('Could not save the change. Please try again.');
+      announce('invite-declined', { teamId: r.teamId });
+      return { ok: true };
+    }
+
+    const settings = getSettings();
+    const bad = guardPlayer(me, settings);
+    if (bad) return bad;
+    if (teamOf(me.key)) return fail('You are already in a team. Leave it first.');
+    if (!profileOk(me.key)) return fail('Save your Free Fire UID and in-game name (Profile tab) before you accept.');
+
+    const teams = readTeamsRaw();
+    const team = findActiveRaw(teams, r.teamId);
+    if (!team) {
+      resolveRequest(r, 'cancelled', null, 'team no longer exists');
+      Store.write(KEY.requests, reqs);
+      return fail('This team no longer exists.');
+    }
+    const size = Number(team.size) || 0;
+    if (team.members.length >= size) {
+      resolveRequest(r, 'cancelled', null, 'team is full');
+      Store.write(KEY.requests, reqs);
+      return fail('This team is already full.');
+    }
+
+    const teamsBackup = JSON.stringify(teams);
+    team.members.push(me.key);
+    team.updatedAt = Date.now();
+    resolveRequest(r, 'accepted', me.key);
+    /* the player now has a team: their other pending invites are void */
+    cancelPendingWhere(reqs, (x) => x !== r && x.to === me.key, 'player joined another team');
+    /* a full team takes no more invites */
+    if (team.members.length >= size) {
+      cancelPendingWhere(reqs, (x) => x !== r && x.teamId === team.id, 'team is full');
+    }
+
+    if (!Store.write(KEY.teams, teams)) return fail('Could not save the change. Please try again.');
+    if (!Store.write(KEY.requests, reqs)) {
+      Store.write(KEY.teams, JSON.parse(teamsBackup));      /* undo, so nothing is half-saved */
+      return fail('Could not save the change. Please try again.');
+    }
+    announce('member-joined', { teamId: team.id, key: me.key });
+    return { ok: true, team };
+  }
+
+  /* ── members leaving / being removed / leadership ── */
+  function leaveTeam(teamId) {
+    const me = sessionUser();
+    if (!me) return fail('Please log in first.');
+    const list = readTeamsRaw();
+    const team = findActiveRaw(list, teamId);
+    if (!team) return fail('Team not found.');
+    if (team.mode === 'solo') return fail('Use "Remove solo entry" for a Solo entry.');
+    if (!team.members.includes(me.key)) return fail('You are not in this team.');
+    if (team.leader === me.key) {
+      return fail(team.members.length > 1
+        ? 'Hand over the leadership to another player first, or disband the team.'
+        : 'You are the only player. Disband the team instead.');
+    }
+    team.members = team.members.filter((k) => k !== me.key);
+    team.updatedAt = Date.now();
+    team.lastChangeBy = 'self:' + me.key;
+    if (!Store.write(KEY.teams, list)) return fail('Could not save the change. Please try again.');
+    announce('member-left', { teamId, key: me.key });
+    return { ok: true };
+  }
+
+  function leaderGuard(teamId, memberKey) {
+    const me = sessionUser();
+    if (!me) return fail('Please log in first.');
+    const list = readTeamsRaw();
+    const team = findActiveRaw(list, teamId);
+    if (!team) return fail('Team not found.');
+    if (team.mode === 'solo') return fail('Not available for a Solo entry.');
+    if (team.leader !== me.key) return fail('Only the team leader can do this.');
+    const key = normKey(memberKey);
+    if (key === me.key) return fail('Choose another player.');
+    if (!team.members.includes(key)) return fail('That player is not in this team.');
+    return { ok: true, me, list, team, key };
+  }
+
+  function removeMember(teamId, memberKey) {
+    const g = leaderGuard(teamId, memberKey);
+    if (!g.ok) return g;
+    g.team.members = g.team.members.filter((k) => k !== g.key);
+    g.team.updatedAt = Date.now();
+    g.team.lastChangeBy = 'leader:' + g.me.key;
+    if (!Store.write(KEY.teams, g.list)) return fail('Could not save the change. Please try again.');
+    announce('member-removed', { teamId, key: g.key });
+    return { ok: true };
+  }
+
+  function transferLeader(teamId, memberKey) {
+    const g = leaderGuard(teamId, memberKey);
+    if (!g.ok) return g;
+    g.team.leader = g.key;
+    g.team.updatedAt = Date.now();
+    g.team.lastChangeBy = 'leader:' + g.me.key;
+    if (!Store.write(KEY.teams, g.list)) return fail('Could not save the change. Please try again.');
+    announce('leader-changed', { teamId, key: g.key });
     return { ok: true };
   }
 
@@ -542,6 +845,7 @@
     team.disbandReason = String(reason || '');
     team.updatedAt = now;
     if (!Store.write(KEY.teams, list)) return fail('Could not save the change. Please try again.');
+    cancelTeamInvites(teamId, 'team disbanded');
     announce('disbanded', { teamId });
     return { ok: true };
   }
@@ -575,6 +879,32 @@
     if (!Store.write(KEY.teams, list)) return fail('Could not save the change. Please try again.');
     announce('member-removed', { teamId, key });
     return { ok: true };
+  }
+
+  /* Admin: cancel one pending invite. */
+  function adminCancelRequest(id, actor, reason) {
+    sweepExpired();
+    const list = readRequestsRaw();
+    const r = list.find((x) => x && x.id === id && x.type === 'invite');
+    if (!r) return fail('Invite not found.');
+    if (r.status !== 'pending') return fail('Only pending invites can be cancelled.');
+    resolveRequest(r, 'cancelled', 'admin:' + String(actor || 'admin'), String(reason || 'cancelled by admin'));
+    if (!Store.write(KEY.requests, list)) return fail('Could not save the change. Please try again.');
+    announce('invite-cancelled', { teamId: r.teamId });
+    return { ok: true };
+  }
+
+  /* Admin: remove all finished invites (accepted / declined / cancelled /
+     expired) from the list. Pending invites stay. */
+  function adminClearFinished() {
+    sweepExpired();
+    const list = readRequestsRaw();
+    const keep = list.filter((r) => r && r.status === 'pending');
+    const removed = list.length - keep.length;
+    if (!removed) return { ok: true, removed: 0 };
+    if (!Store.write(KEY.requests, keep)) return fail('Could not save the change. Please try again.');
+    announce('requests-cleared');
+    return { ok: true, removed };
   }
 
   /* Adds (or removes, with a negative number) points on top of the player's
@@ -624,9 +954,11 @@
   }
 
   /* ───────────────────────────────
-     UI  (renders into #teamBoxBody inside the banner box)
+     UI  (renders into #teamBoxBody inside the banner box, plus the Inbox)
   ─────────────────────────────── */
-  const ui = { mode: 'squad', confirmDisband: false };
+  const ui = { mode: 'squad', confirm: null, sel: null, inboxTab: 'received' };
+
+  function $id(id) { return document.getElementById(id); }
 
   function noticeHtml(msg) {
     return '<div class="team-empty"><div class="team-empty-sub">' + esc(msg) + '</div></div>';
@@ -637,7 +969,33 @@
     return n + (n === 1 ? ' player' : ' players');
   }
 
-  function createViewHtml(settings) {
+  function timeLeft(ms) {
+    const s = Math.max(0, Math.floor((Number(ms) - Date.now()) / 1000));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + 'h ' + m + 'm';
+    return Math.max(1, m) + 'm';
+  }
+
+  function confirmBox(text, yesAction, yesLabel) {
+    return '<div class="team-confirm">' +
+      '<div class="team-confirm-text">' + text + '</div>' +
+      '<div class="team-confirm-row">' +
+        '<button type="button" class="team-danger-btn" data-action="' + yesAction + '">' + esc(yesLabel) + '</button>' +
+        '<button type="button" class="team-ghost-btn" data-action="cancel-ask">Cancel</button>' +
+      '</div></div>';
+  }
+
+  function inviteBannerHtml(me) {
+    const n = pendingInvitesTo(me.key).length;
+    if (!n) return '';
+    return '<div class="team-invite-banner"><span>You have ' + n + (n === 1 ? ' invite' : ' invites') + '</span>' +
+      '<button type="button" class="team-link-btn" data-action="open-inbox">Open inbox</button></div>';
+  }
+
+  function createViewHtml(settings, me) {
     const enabled = MODES.filter((m) => settings.modes[m]);
     if (!enabled.length) return noticeHtml('No team type is available right now. Please check back later.');
     if (!enabled.includes(ui.mode)) ui.mode = enabled.includes('squad') ? 'squad' : enabled[0];
@@ -650,7 +1008,7 @@
       '<span class="team-mode-size">' + modeSizeText(settings, m) + '</span></button>'
     ).join('');
 
-    return '' +
+    return inviteBannerHtml(me) +
       '<div class="team-empty">' +
         '<div class="team-empty-title">You are not in a team yet</div>' +
         '<div class="team-empty-sub">Play Solo, or create a Duo / Squad and invite registered PLAYTA players. Only people with a PLAYTA account can join your team.</div>' +
@@ -667,19 +1025,64 @@
       '<button type="button" class="modal-close-btn team-create-btn" data-action="create">' + (isSolo ? 'Register Solo Entry' : 'Create Team') + '</button>';
   }
 
+  function inviteSectionHtml(team) {
+    const size = Number(team.size) || 0;
+    const pend = pendingInvitesFor(team.id);
+    const free = freeSlots(team);
+    let html = '<div class="team-section"><div class="profile-label">Invite a player</div>';
+
+    if (team.members.length >= size) {
+      html += '<div class="team-hint">Your team is full.</div>';
+    } else if (free < 1) {
+      html += '<div class="team-hint">Every open slot has a pending invite. Cancel one below to invite someone else.</div>';
+    } else {
+      html +=
+        '<input class="profile-input" id="teamInviteInput" type="text" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Player username, e.g. arjun1000">' +
+        '<div class="team-hint team-invite-hint" id="teamInviteHint"></div>' +
+        '<div class="field-err" id="teamInviteErr"></div>' +
+        '<button type="button" class="modal-close-btn team-create-btn" data-action="invite-send">Send Invite (' + free + ' free ' + (free === 1 ? 'slot' : 'slots') + ')</button>';
+    }
+
+    if (pend.length) {
+      html += '<div class="profile-label team-pending-label">Pending invites (' + pend.length + ')</div><div class="team-pending">' +
+        pend.map((r) =>
+          '<div class="team-pending-row">' +
+            '<div class="team-pending-who">' +
+              '<div class="team-pending-name">' + esc(displayName(r.to)) + '</div>' +
+              '<div class="team-pending-sub">@' + esc(r.to) + ' &middot; expires in ' + esc(timeLeft(r.expiresAt)) + '</div>' +
+            '</div>' +
+            '<button type="button" class="team-ghost-btn team-mini" data-action="invite-cancel" data-id="' + esc(r.id) + '">Cancel</button>' +
+          '</div>'
+        ).join('') + '</div>';
+    }
+    return html + '</div>';
+  }
+
   function teamViewHtml(ev, me) {
     const t = ev.team;
     const isSolo = t.mode === 'solo';
+    const isLeader = t.leader === me.key;
+    const canManage = isLeader && !isSolo;
     const modeLabel = MODE_LABEL[t.mode] || 'Team';
 
-    const rows = ev.members.map((m) =>
-      '<div class="modal-player-row">' +
+    /* keep the little "selected player / confirm" state honest */
+    if (ui.sel && !(canManage && t.members.includes(ui.sel) && ui.sel !== me.key)) {
+      ui.sel = null;
+      if (ui.confirm === 'remove' || ui.confirm === 'leader') ui.confirm = null;
+    }
+    if (ui.confirm === 'disband' && !isLeader) ui.confirm = null;
+    if (ui.confirm === 'leave' && (isLeader || isSolo)) ui.confirm = null;
+
+    const rows = ev.members.map((m) => {
+      const pick = canManage && !m.isYou;
+      return '<div class="modal-player-row' + (pick ? ' team-pick' : '') + (pick && ui.sel === m.key ? ' is-sel' : '') + '"' +
+          (pick ? ' data-member="' + esc(m.key) + '" role="button" tabindex="0"' : '') + '>' +
         '<div class="modal-player-avatar">' + esc(Array.from(m.name)[0] ? Array.from(m.name)[0].toUpperCase() : '?') + '</div>' +
         '<div class="modal-player-name">' + esc(m.name) + '</div>' +
         (m.isLeader && !isSolo ? '<span class="team-tag">LEADER</span>' : '') +
         '<span class="team-pscore">' + m.score + '</span>' +
-      '</div>'
-    );
+      '</div>';
+    });
     for (let i = ev.members.length; i < ev.size; i++) {
       rows.push(
         '<div class="modal-player-row team-slot-open">' +
@@ -689,26 +1092,43 @@
       );
     }
 
+    let panel = '';
+    if (canManage && ui.sel) {
+      const m = ev.members.find((x) => x.key === ui.sel);
+      const nm = esc(m ? m.name : ui.sel);
+      if (ui.confirm === 'remove') {
+        panel = confirmBox('Remove <b>' + nm + '</b> from the team? You can invite them again later.', 'do-remove', 'Yes, remove');
+      } else if (ui.confirm === 'leader') {
+        panel = confirmBox('Make <b>' + nm + '</b> the new leader? You become a normal member.', 'do-leader', 'Yes, hand over');
+      } else {
+        panel = '<div class="team-panel">' +
+          '<div class="team-panel-title">' + nm + ' <span>@' + esc(ui.sel) + '</span></div>' +
+          '<div class="team-confirm-row">' +
+            '<button type="button" class="team-ghost-btn" data-action="ask-leader">Make leader</button>' +
+            '<button type="button" class="team-danger-btn" data-action="ask-remove">Remove</button>' +
+          '</div></div>';
+      }
+    } else if (canManage && ev.members.length > 1) {
+      panel = '<div class="team-hint team-pick-hint">Tap a player to hand over leadership or remove them.</div>';
+    }
+
     const ok = ev.eligible;
     const reasons = ev.reasons.length
       ? '<ul class="team-reasons">' + ev.reasons.map((r) => '<li>' + esc(r) + '</li>').join('') + '</ul>'
       : '';
 
-    let leaderTools = '';
-    if (t.leader === me.key) {
-      leaderTools = ui.confirmDisband
-        ? '<div class="team-confirm">' +
-            '<div class="team-confirm-text">' +
-              (isSolo
-                ? 'Remove your solo entry? You can create a Duo or Squad team afterwards.'
-                : 'Disband <b>' + esc(t.name) + '</b>? This cannot be undone.') +
-            '</div>' +
-            '<div class="team-confirm-row">' +
-              '<button type="button" class="team-danger-btn" data-action="disband-yes">' + (isSolo ? 'Yes, remove' : 'Yes, disband') + '</button>' +
-              '<button type="button" class="team-ghost-btn" data-action="disband-no">Cancel</button>' +
-            '</div>' +
-          '</div>'
+    let tools = '';
+    if (isLeader) {
+      tools = ui.confirm === 'disband'
+        ? confirmBox(isSolo
+            ? 'Remove your solo entry? You can create a Duo or Squad team afterwards.'
+            : 'Disband <b>' + esc(t.name) + '</b>? Pending invites are cancelled. This cannot be undone.',
+            'disband-yes', isSolo ? 'Yes, remove' : 'Yes, disband')
         : '<button type="button" class="team-danger-btn team-disband-ask" data-action="disband-ask">' + (isSolo ? 'Remove solo entry' : 'Disband team') + '</button>';
+    } else {
+      tools = ui.confirm === 'leave'
+        ? confirmBox('Leave <b>' + esc(t.name) + '</b>? The leader can invite you again later.', 'leave-yes', 'Yes, leave')
+        : '<button type="button" class="team-danger-btn team-disband-ask" data-action="leave-ask">Leave team</button>';
     }
 
     return '' +
@@ -721,46 +1141,66 @@
         '<div class="modal-score-value">' + ev.score + '</div>' +
       '</div>' +
       '<div class="modal-players">' + rows.join('') + '</div>' +
+      panel +
       '<div class="modal-status ' + (ok ? 'is-ok' : 'is-bad') + '">' +
         '<div class="modal-status-icon">' + (ok ? '&#10003;' : '&#10005;') + '</div>' +
         '<div class="modal-status-text">' + (ok ? 'ELIGIBLE' : 'NOT ELIGIBLE') + '</div>' +
         '<div class="modal-status-sub">' + (ok ? 'Team is eligible to join' : 'Fix the points below to become eligible') + '</div>' +
       '</div>' +
       reasons +
-      leaderTools;
+      (canManage ? inviteSectionHtml(t) : '') +
+      tools;
   }
 
   function setFormClass(on) {
-    const modal = document.getElementById('eligibilityModal');
+    const modal = $id('eligibilityModal');
     if (modal) modal.classList.toggle('has-team-form', !!on);
   }
 
+  /* Keep what the player has typed when the box is drawn again. */
+  function captureInputs(host) {
+    const out = [];
+    ['teamNameInput', 'teamInviteInput'].forEach((id) => {
+      const el = host.querySelector('#' + id);
+      if (el) out.push({ id, value: el.value, focus: document.activeElement === el });
+    });
+    return out;
+  }
+
+  function restoreInputs(host, saved) {
+    saved.forEach((s) => {
+      const el = host.querySelector('#' + s.id);
+      if (!el) return;
+      el.value = s.value;
+      if (s.focus) { try { el.focus(); } catch (e) { /* ignore */ } }
+    });
+    if (host.querySelector('#teamInviteInput')) onInviteInput();
+  }
+
   function render() {
-    const host = document.getElementById('teamBoxBody');
+    const host = $id('teamBoxBody');
     if (!host) return;
     bindOnce(host);
+    const keep = captureInputs(host);
 
     const settings = getSettings();
     const me = sessionUser();
     let html;
-    let formOn = false;
 
     if (!me) {
       html = noticeHtml('Please log in to create or view your team.');
     } else if (!settings.teamsEnabled) {
       html = noticeHtml('Teams are switched off right now. Please check back later.');
     } else {
+      sweepExpired();
       const team = teamOf(me.key);
-      if (team) {
-        html = teamViewHtml(evaluate(team, me.key), me);
-      } else {
-        html = createViewHtml(settings);
-        formOn = true;
-      }
+      html = team ? teamViewHtml(evaluate(team, me.key), me) : createViewHtml(settings, me);
     }
 
     host.innerHTML = html;
-    setFormClass(formOn);
+    restoreInputs(host, keep);
+    setFormClass(!!host.querySelector('[data-action="create"], [data-action="invite-send"]'));
+    refreshBadge();
   }
 
   function setMode(mode) {
@@ -772,10 +1212,10 @@
       btn.setAttribute('aria-checked', on ? 'true' : 'false');
     });
     const isSolo = mode === 'solo';
-    const nameGroup = document.getElementById('teamNameGroup');
-    const soloNote = document.getElementById('teamSoloNote');
+    const nameGroup = $id('teamNameGroup');
+    const soloNote = $id('teamSoloNote');
     const createBtn = document.querySelector('#teamBoxBody .team-create-btn');
-    const err = document.getElementById('teamCreateErr');
+    const err = $id('teamCreateErr');
     if (nameGroup) nameGroup.style.display = isSolo ? 'none' : '';
     if (soloNote) soloNote.style.display = isSolo ? '' : 'none';
     if (createBtn) createBtn.textContent = isSolo ? 'Register Solo Entry' : 'Create Team';
@@ -783,26 +1223,101 @@
   }
 
   function onCreate() {
-    const input = document.getElementById('teamNameInput');
-    const err = document.getElementById('teamCreateErr');
+    const input = $id('teamNameInput');
+    const err = $id('teamCreateErr');
     const res = createTeam({ name: input ? input.value : '', mode: ui.mode });
     if (!res.ok) {
       if (err) err.textContent = res.error;
       return;
     }
-    ui.confirmDisband = false;
+    ui.confirm = null; ui.sel = null;
     toast(res.team.mode === 'solo' ? 'Solo entry created' : 'Team created');
     render();
   }
 
-  function onDisband() {
+  function myTeamNow() {
     const me = sessionUser();
-    const team = me ? teamOf(me.key) : null;
-    ui.confirmDisband = false;
+    return me ? teamOf(me.key) : null;
+  }
+
+  function onDisband() {
+    const team = myTeamNow();
+    ui.confirm = null; ui.sel = null;
     if (!team) { render(); return; }
     const wasSolo = team.mode === 'solo';
     const res = disbandTeam(team.id);
     toast(res.ok ? (wasSolo ? 'Solo entry removed' : 'Team disbanded') : res.error);
+    render();
+  }
+
+  function onLeave() {
+    const team = myTeamNow();
+    ui.confirm = null; ui.sel = null;
+    if (!team) { render(); return; }
+    const res = leaveTeam(team.id);
+    toast(res.ok ? 'You left the team' : res.error);
+    render();
+  }
+
+  function onRemoveSelected() {
+    const team = myTeamNow();
+    const key = ui.sel;
+    ui.confirm = null; ui.sel = null;
+    if (!team || !key) { render(); return; }
+    const res = removeMember(team.id, key);
+    toast(res.ok ? 'Player removed' : res.error);
+    render();
+  }
+
+  function onLeaderSelected() {
+    const team = myTeamNow();
+    const key = ui.sel;
+    ui.confirm = null; ui.sel = null;
+    if (!team || !key) { render(); return; }
+    const res = transferLeader(team.id, key);
+    toast(res.ok ? 'Leadership handed over' : res.error);
+    render();
+  }
+
+  /* live hint while the leader types a username */
+  function onInviteInput() {
+    const input = $id('teamInviteInput');
+    const hint = $id('teamInviteHint');
+    const err = $id('teamInviteErr');
+    if (!input || !hint) return;
+    if (err) err.textContent = '';
+    hint.className = 'team-hint team-invite-hint';
+    const v = input.value.trim();
+    if (!v) { hint.textContent = ''; return; }
+    const me = sessionUser();
+    const team = me ? teamOf(me.key) : null;
+    if (!team) { hint.textContent = ''; return; }
+    const c = checkInviteTarget(v, team, me);
+    if (c.ok) {
+      hint.textContent = 'Found: ' + c.name + ' (@' + c.key + ')';
+      hint.classList.add('is-ok');
+    } else {
+      hint.textContent = c.error;
+      hint.classList.add('is-bad');
+    }
+  }
+
+  function onSendInvite() {
+    const input = $id('teamInviteInput');
+    const err = $id('teamInviteErr');
+    const res = sendInvite(input ? input.value : '');
+    if (!res.ok) {
+      if (err) err.textContent = res.error;
+      return;
+    }
+    if (input) input.value = '';
+    toast('Invite sent to @' + res.request.to);
+    render();
+  }
+
+  function onCancelInvite(id) {
+    const res = cancelInvite(id);
+    toast(res.ok ? 'Invite cancelled' : res.error);
     render();
   }
 
@@ -814,31 +1329,269 @@
     if (modeBtn) { setMode(modeBtn.getAttribute('data-mode')); return; }
 
     const act = target.closest('[data-action]');
-    if (!act) return;
+    if (!act) {
+      const row = target.closest('[data-member]');
+      if (row) {
+        const k = row.getAttribute('data-member');
+        ui.sel = ui.sel === k ? null : k;
+        ui.confirm = null;
+        render();
+      }
+      return;
+    }
     const a = act.getAttribute('data-action');
     if (a === 'create') onCreate();
-    else if (a === 'disband-ask') { ui.confirmDisband = true; render(); }
-    else if (a === 'disband-no') { ui.confirmDisband = false; render(); }
+    else if (a === 'disband-ask') { ui.confirm = 'disband'; render(); }
     else if (a === 'disband-yes') onDisband();
+    else if (a === 'leave-ask') { ui.confirm = 'leave'; render(); }
+    else if (a === 'leave-yes') onLeave();
+    else if (a === 'ask-remove') { ui.confirm = 'remove'; render(); }
+    else if (a === 'ask-leader') { ui.confirm = 'leader'; render(); }
+    else if (a === 'do-remove') onRemoveSelected();
+    else if (a === 'do-leader') onLeaderSelected();
+    else if (a === 'cancel-ask' || a === 'disband-no') { ui.confirm = null; render(); }
+    else if (a === 'invite-send') onSendInvite();
+    else if (a === 'invite-cancel') onCancelInvite(act.getAttribute('data-id'));
+    else if (a === 'open-inbox') openInbox('received');
   }
 
   function bindOnce(host) {
     if (host.dataset.teamsBound === '1') return;
     host.dataset.teamsBound = '1';
     host.addEventListener('click', onClick);
+    host.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'teamInviteInput') onInviteInput();
+    });
     host.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && e.target && e.target.id === 'teamNameInput') {
+      const t = e.target;
+      if (!t) return;
+      if (e.key === 'Enter' && t.id === 'teamNameInput') { e.preventDefault(); onCreate(); }
+      else if (e.key === 'Enter' && t.id === 'teamInviteInput') { e.preventDefault(); onSendInvite(); }
+      else if ((e.key === 'Enter' || e.key === ' ') && t.getAttribute && t.getAttribute('data-member')) {
         e.preventDefault();
-        onCreate();
+        const k = t.getAttribute('data-member');
+        ui.sel = ui.sel === k ? null : k;
+        ui.confirm = null;
+        render();
       }
     });
   }
 
   /* Called by app.js each time the banner box opens. */
   function open() {
-    ui.confirmDisband = false;
+    ui.confirm = null;
+    ui.sel = null;
+    const host = $id('teamBoxBody');
+    if (host) host.innerHTML = '';      /* fresh start: nothing typed last time comes back */
     render();
   }
+
+  /* ───────────────────────────────
+     INBOX  (the bell button)  Received / Sent
+  ─────────────────────────────── */
+  const STATUS_LABEL = { pending: 'Pending', accepted: 'Accepted', declined: 'Declined', cancelled: 'Cancelled', expired: 'Expired' };
+
+  function ensureInbox() {
+    let m = $id('inboxModal');
+    if (m) return m;
+    m = document.createElement('div');
+    m.className = 'modal-overlay';
+    m.id = 'inboxModal';
+    m.innerHTML =
+      '<div class="modal-box">' +
+        '<button type="button" class="modal-close-x" id="inboxCloseX" aria-label="Close">&times;</button>' +
+        '<h2 class="modal-title">Inbox</h2>' +
+        '<div class="inbox-tabs" role="tablist">' +
+          '<button type="button" class="inbox-tab is-on" data-inbox-tab="received" role="tab">Received <span class="inbox-tab-count" id="inboxRecvCount"></span></button>' +
+          '<button type="button" class="inbox-tab" data-inbox-tab="sent" role="tab">Sent</button>' +
+        '</div>' +
+        '<div id="inboxBody"></div>' +
+        '<div class="field-err" id="inboxErr"></div>' +
+        '<button type="button" class="modal-close-btn" id="inboxCloseBtn">Close</button>' +
+      '</div>';
+    document.body.appendChild(m);
+
+    m.addEventListener('click', (e) => {
+      const t = e.target;
+      if (t === m || (t.closest && (t.closest('#inboxCloseX') || t.closest('#inboxCloseBtn')))) { closeInbox(); return; }
+      const tab = t.closest && t.closest('[data-inbox-tab]');
+      if (tab) { ui.inboxTab = tab.getAttribute('data-inbox-tab'); setInboxErr(''); renderInbox(); return; }
+      const act = t.closest && t.closest('[data-inbox-action]');
+      if (act) onInboxAction(act.getAttribute('data-inbox-action'), act.getAttribute('data-id'));
+    });
+    return m;
+  }
+
+  function setInboxErr(msg) {
+    const el = $id('inboxErr');
+    if (el) el.textContent = msg || '';
+  }
+
+  function liveTeamName(r) {
+    const t = activeTeams().find((x) => x.id === r.teamId);
+    return t ? t.name : r.teamName;
+  }
+
+  function inboxItemHtml(r, kind, myTeam, me) {
+    const pending = r.status === 'pending';
+    const mode = MODE_LABEL[r.teamMode] || '';
+    let sub;
+    let actions = '';
+    let title;
+
+    if (kind === 'received') {
+      title = esc(liveTeamName(r)) + (mode ? ' <span class="inbox-mode">' + esc(mode) + '</span>' : '');
+      sub = 'Invited by ' + esc(displayName(r.from)) + ' (@' + esc(r.from) + ')';
+      if (pending) {
+        sub += ' &middot; expires in ' + esc(timeLeft(r.expiresAt));
+        actions = '<div class="inbox-actions">' +
+          '<button type="button" class="inbox-btn is-yes" data-inbox-action="accept" data-id="' + esc(r.id) + '">Accept</button>' +
+          '<button type="button" class="inbox-btn is-no" data-inbox-action="decline" data-id="' + esc(r.id) + '">Decline</button>' +
+        '</div>';
+      }
+    } else {
+      title = esc(displayName(r.to)) + ' <span class="inbox-mode">@' + esc(r.to) + '</span>';
+      sub = 'Team ' + esc(liveTeamName(r)) + (mode ? ' &middot; ' + esc(mode) : '');
+      if (pending) {
+        sub += ' &middot; expires in ' + esc(timeLeft(r.expiresAt));
+        if (myTeam && myTeam.leader === me.key && myTeam.id === r.teamId) {
+          actions = '<div class="inbox-actions is-one">' +
+            '<button type="button" class="inbox-btn is-no" data-inbox-action="cancel" data-id="' + esc(r.id) + '">Cancel invite</button>' +
+          '</div>';
+        }
+      }
+    }
+
+    return '<div class="inbox-item ' + (pending ? 'is-pending' : 'is-done') + '">' +
+      '<div class="inbox-head"><div class="inbox-title">' + title + '</div>' +
+        '<span class="inbox-status is-' + esc(r.status) + '">' + esc(STATUS_LABEL[r.status] || r.status) + '</span></div>' +
+      '<div class="inbox-sub">' + sub + '</div>' + actions +
+    '</div>';
+  }
+
+  function renderInbox() {
+    const host = $id('inboxBody');
+    if (!host) return;
+    sweepExpired();
+    const me = sessionUser();
+    const tabs = document.querySelectorAll('#inboxModal [data-inbox-tab]');
+    tabs.forEach((b) => b.classList.toggle('is-on', b.getAttribute('data-inbox-tab') === ui.inboxTab));
+
+    if (!me) { host.innerHTML = noticeHtml('Please log in to see your inbox.'); return; }
+
+    const all = getRequests().slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const myTeam = teamOf(me.key);
+    const received = all.filter((r) => r.to === me.key);
+    const sent = all.filter((r) => r.from === me.key || (myTeam && myTeam.leader === me.key && r.teamId === myTeam.id));
+
+    const cnt = $id('inboxRecvCount');
+    const pendingN = received.filter((r) => r.status === 'pending').length;
+    if (cnt) cnt.textContent = pendingN ? '(' + pendingN + ')' : '';
+
+    const kind = ui.inboxTab === 'sent' ? 'sent' : 'received';
+    const list = (kind === 'sent' ? sent : received);
+    /* every pending one, then the newest finished ones */
+    const ordered = list.filter((r) => r.status === 'pending')
+      .concat(list.filter((r) => r.status !== 'pending').slice(0, 15));
+
+    host.innerHTML = ordered.length
+      ? ordered.map((r) => inboxItemHtml(r, kind, myTeam, me)).join('')
+      : noticeHtml(kind === 'sent' ? 'You have not sent any invites.' : 'No new notifications.');
+  }
+
+  function onInboxAction(action, id) {
+    let res;
+    if (action === 'accept') {
+      res = respondInvite(id, true);
+      if (res.ok) toast('You joined ' + res.team.name);
+    } else if (action === 'decline') {
+      res = respondInvite(id, false);
+      if (res.ok) toast('Invite declined');
+    } else if (action === 'cancel') {
+      res = cancelInvite(id);
+      if (res.ok) toast('Invite cancelled');
+    } else {
+      return;
+    }
+    setInboxErr(res && !res.ok ? res.error : '');
+    if (res && !res.ok) toast(res.error);
+    renderInbox();
+    refreshAll();
+  }
+
+  function openInbox(tab) {
+    const m = ensureInbox();
+    ui.inboxTab = tab === 'sent' ? 'sent' : 'received';
+    setInboxErr('');
+    renderInbox();
+    m.classList.add('show');
+  }
+
+  function closeInbox() {
+    const m = $id('inboxModal');
+    if (m) m.classList.remove('show');
+  }
+
+  /* ───────────────────────────────
+     BELL BADGE + AUTO REFRESH
+     Count badge (#mailCount) on the bell = pending invites for the player.
+     Refreshed on every teams change, on `storage` events (other tab) and
+     every 30 seconds. The team box is NOT redrawn while someone is typing.
+  ─────────────────────────────── */
+  function ensureBadge() {
+    const bell = $id('bellBtn');
+    if (!bell) return null;
+    let b = $id('mailCount');
+    if (!b) {
+      b = document.createElement('span');
+      b.id = 'mailCount';
+      b.className = 'mail-count';
+      bell.appendChild(b);
+    }
+    return b;
+  }
+
+  function refreshBadge() {
+    sweepExpired();
+    const b = ensureBadge();
+    if (!b) return 0;
+    const bell = $id('bellBtn');
+    const me = sessionUser();
+    const n = me ? pendingInvitesTo(me.key).length : 0;
+    b.textContent = n > 99 ? '99+' : String(n);
+    b.classList.toggle('is-on', n > 0);
+    bell.classList.toggle('has-mail', n > 0);
+    bell.setAttribute('aria-label', n > 0 ? 'Notifications, ' + n + ' new' : 'Notifications');
+    return n;
+  }
+
+  function isTyping() {
+    const host = $id('teamBoxBody');
+    if (!host) return false;
+    const a = document.activeElement;
+    if (a && host.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return true;
+    return Array.from(host.querySelectorAll('input, textarea')).some((i) => String(i.value || '').trim() !== '');
+  }
+
+  function refreshAll() {
+    refreshBadge();
+    const box = $id('eligibilityModal');
+    if (box && box.classList.contains('show') && !isTyping()) render();
+    const inbox = $id('inboxModal');
+    if (inbox && inbox.classList.contains('show')) renderInbox();
+  }
+
+  function initWatchers() {
+    refreshBadge();
+    document.addEventListener('playta:teams-changed', () => refreshAll());
+    window.addEventListener('storage', (e) => {
+      if (!e.key || e.key.indexOf('playta_') === 0) refreshAll();
+    });
+    setInterval(refreshAll, 30000);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initWatchers);
+  else initWatchers();
 
   /* ───────────────────────────────
      PUBLIC API
@@ -846,11 +1599,14 @@
   window.PlaytaTeams = {
     MODES, MODE_LABEL,
     /* player app */
-    open, render,
+    open, render, openInbox, closeInbox, refreshBadge,
     createTeam, disbandTeam,
+    sendInvite, cancelInvite, respondInvite, checkInviteTarget,
+    leaveTeam, removeMember, transferLeader,
     saveProfile, loadProfileInto,
     /* shared engine (app + admin) */
     getTeams, teamOf, evaluate,
+    getRequests, sweepExpired, pendingInvitesTo, pendingInvitesFor, freeSlots,
     getSettings, validateSettings,
     playerStats, playerBaseScore, playerScore, adjustPoints,
     sessionUser, findUser, ensureRegistered, displayName,
@@ -858,6 +1614,7 @@
     /* admin only */
     validateTeamName: (raw, ignoreTeamId) => validateName(raw, getSettings(), ignoreTeamId),
     saveSettings, adminDisband, adminRename, adminRemoveMember,
+    adminCancelRequest, adminClearFinished,
     setScoreAdjust, blockUser, unblockUser,
     Store, KEY
   };
