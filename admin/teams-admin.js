@@ -7,10 +7,11 @@
      ../js/teams.js      (the shared engine: window.PlaytaTeams)
      teams-admin.js      (this file)
 
-   Three tabs:
+   Four tabs:
      Teams     all Solo / Duo / Squad teams, details, rename, remove member, disband
      Settings  team types and sizes, name length, score weights, score limit, on/off
      Players   look up a player, change their score, block / unblock from teams
+     Requests  team invites: list, cancel a pending one, clear finished ones
 
    Every change that matters asks for the admin password AND a written
    reason, then writes a line in the audit log (Settings -> Audit Logs).
@@ -31,7 +32,7 @@
     return;
   }
 
-  var state = { search: '', mode: 'all', status: 'active', player: '' };
+  var state = { search: '', mode: 'all', status: 'active', player: '', reqSearch: '', reqStatus: 'all' };
 
   var ICON_EYE   = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
   var ICON_BAN   = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.9" y1="4.9" x2="19.1" y2="19.1"/></svg>';
@@ -291,6 +292,7 @@
     set('tmsWTournament', 'value', s.weights.tournament);
     set('tmsWWin', 'value', s.weights.win);
     set('tmsMaxScore', 'value', s.maxTeamScore);
+    set('tmsExpiry', 'value', s.requestExpiryHours);
     hideErr('tmsError');
   }
 
@@ -304,7 +306,8 @@
       nameMin: v('tmsNameMin'),
       nameMax: v('tmsNameMax'),
       weights: { kill: v('tmsWKill'), tournament: v('tmsWTournament'), win: v('tmsWWin') },
-      maxTeamScore: v('tmsMaxScore')
+      maxTeamScore: v('tmsMaxScore'),
+      requestExpiryHours: v('tmsExpiry')
     };
   }
 
@@ -323,7 +326,8 @@
       ['Points per kill', before.weights.kill, after.weights.kill],
       ['Points per tournament', before.weights.tournament, after.weights.tournament],
       ['Points per win', before.weights.win, after.weights.win],
-      ['Max team score', before.maxTeamScore, after.maxTeamScore]
+      ['Max team score', before.maxTeamScore, after.maxTeamScore],
+      ['Invite expiry (hours)', before.requestExpiryHours, after.requestExpiryHours]
     ];
     return rows.filter(function (r) { return String(r[1]) !== String(r[2]); })
                .map(function (r) { return r[0] + ' ' + r[1] + ' -> ' + r[2]; });
@@ -508,6 +512,76 @@
   }
 
   /* ───────────────────────────────
+     REQUESTS TAB  (team invites)
+  ─────────────────────────────── */
+  var REQ_BADGE = { pending: 'badge-soon', accepted: 'badge-active', declined: 'badge-paid', cancelled: 'badge-banned', expired: 'badge-free' };
+  var REQ_LABEL = { pending: 'Pending', accepted: 'Accepted', declined: 'Declined', cancelled: 'Cancelled', expired: 'Expired' };
+
+  function findRequest(id) {
+    return T.getRequests().filter(function (r) { return r.id === id; })[0] || null;
+  }
+
+  function reqRowHtml(r) {
+    var pending = r.status === 'pending';
+    var closed = pending ? 'Expires ' + fmtDate(r.expiresAt) : fmtDate(r.resolvedAt) + (r.resolvedBy ? ' by ' + r.resolvedBy : '');
+    return '<tr>' +
+      '<td><div class="tm-name">' + esc(r.teamName) + '</div><div class="tm-sub">' + esc(r.id) + '</div></td>' +
+      '<td>@' + esc(r.from) + '</td>' +
+      '<td>@' + esc(r.to) + '</td>' +
+      '<td><span class="badge ' + (REQ_BADGE[r.status] || 'badge-paid') + '">' + esc(REQ_LABEL[r.status] || r.status) + '</span></td>' +
+      '<td>' + esc(fmtDate(r.createdAt)) + '</td>' +
+      '<td>' + esc(closed) + '</td>' +
+      '<td>' + (pending
+        ? '<button class="action-btn danger" data-tm-action="req-cancel" data-id="' + esc(r.id) + '" title="Cancel invite">' + ICON_BAN + '</button>'
+        : '') + '</td>' +
+    '</tr>';
+  }
+
+  function renderRequestsTable() {
+    var tbody = $('tmReqBody');
+    if (!tbody) return;
+    T.sweepExpired();
+    var q = state.reqSearch.trim().toLowerCase();
+    var list = T.getRequests().slice()
+      .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); })
+      .filter(function (r) {
+        if (state.reqStatus !== 'all' && r.status !== state.reqStatus) return false;
+        if (!q) return true;
+        return (String(r.teamName) + ' ' + r.from + ' ' + r.to + ' ' + r.id).toLowerCase().indexOf(q) >= 0;
+      });
+    setText('tmReqCount', list.length + (list.length === 1 ? ' invite' : ' invites'));
+    var empty = $('tmNoReq');
+    if (!list.length) { tbody.innerHTML = ''; if (empty) empty.classList.remove('hidden'); return; }
+    if (empty) empty.classList.add('hidden');
+    tbody.innerHTML = list.map(reqRowHtml).join('');
+  }
+
+  function doCancelRequest(id) {
+    var r = findRequest(id);
+    if (!r || r.status !== 'pending') { toast('Only pending invites can be cancelled', 'error'); renderAll(); return; }
+    risky('Cancel the invite from "' + r.teamName + '" to @' + r.to + '?', function (reason) {
+      var res = T.adminCancelRequest(id, actor(), reason);
+      if (!res.ok) { toast(res.error, 'error'); renderAll(); return; }
+      audit('TEAM_INVITE_CANCELLED', 'Invite ' + id + ' (team "' + r.teamName + '", @' + r.from + ' -> @' + r.to + ') cancelled. Reason: ' + reason);
+      toast('Invite cancelled');
+      renderAll();
+    });
+  }
+
+  function doClearFinished() {
+    T.sweepExpired();
+    var n = T.getRequests().filter(function (r) { return r.status !== 'pending'; }).length;
+    if (!n) { toast('No finished invites to clear', 'error'); return; }
+    risky('Delete ' + n + ' finished invite' + (n === 1 ? '' : 's') + ' (accepted, declined, cancelled, expired) from the list? Pending invites stay.', function (reason) {
+      var res = T.adminClearFinished();
+      if (!res.ok) { toast(res.error, 'error'); return; }
+      audit('TEAM_REQUESTS_CLEARED', res.removed + ' finished invites removed. Reason: ' + reason);
+      toast('Finished invites cleared');
+      renderAll();
+    });
+  }
+
+  /* ───────────────────────────────
      RENDER + EVENTS
   ─────────────────────────────── */
   function renderAll() {
@@ -518,6 +592,7 @@
       renderBlockedTable();
       renderAdjustTable();
       renderPlayerCard();
+      renderRequestsTable();
     } catch (err) {
       if (window.console) console.error('[Teams admin] could not draw the screen:', err);
     }
@@ -535,6 +610,8 @@
     else if (action === 'block') doBlock(key);
     else if (action === 'unblock') doUnblock(key);
     else if (action === 'lookup-player') lookupPlayer(key);
+    else if (action === 'req-cancel') doCancelRequest(id);
+    else if (action === 'req-clear') doClearFinished();
   }
 
   document.addEventListener('click', function (e) {
@@ -556,12 +633,14 @@
 
   document.addEventListener('input', function (e) {
     if (e.target && e.target.id === 'tmSearch') { state.search = e.target.value; renderTeamsTable(); }
+    if (e.target && e.target.id === 'tmReqSearch') { state.reqSearch = e.target.value; renderRequestsTable(); }
   });
 
   document.addEventListener('change', function (e) {
     if (!e.target) return;
     if (e.target.id === 'tmModeFilter') { state.mode = e.target.value; renderTeamsTable(); }
     if (e.target.id === 'tmStatusFilter') { state.status = e.target.value; renderTeamsTable(); }
+    if (e.target.id === 'tmReqStatusFilter') { state.reqStatus = e.target.value; renderRequestsTable(); }
   });
 
   document.addEventListener('keydown', function (e) {
