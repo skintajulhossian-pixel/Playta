@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PLAYTA · Privacy &amp; Terms</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    /* Only what style.css does not already have. Same colours and fonts. */
+    .cs-steps{display:flex;gap:8px;margin:0 0 18px}
+    .cs-dot{flex:1;height:4px;border-radius:4px;background:var(--border)}
+    .cs-dot.on{background:var(--grad)}
+    .cs-stepname{text-align:center;font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--t1);margin:0 0 6px}
+    .cs-box{max-height:46vh;overflow-y:auto;background:var(--input-bg);border:1px solid var(--border);border-radius:var(--r-md);padding:16px 16px 6px;margin:0 0 18px;-webkit-overflow-scrolling:touch}
+    .cs-box h2{font-size:14px;font-weight:700;color:var(--t0);margin:0 0 6px}
+    .cs-box h3{font-size:13px;font-weight:700;color:var(--green);margin:14px 0 4px}
+    .cs-box p,.cs-box li{font-size:13px;line-height:1.55;color:var(--t1)}
+    .cs-box ul{margin:4px 0 10px 18px}
+    .cs-box li{margin-bottom:3px}
+    .cs-box .cs-date{font-size:11px;color:var(--t1);margin-bottom:10px}
+    .cs-err{display:none;font-size:12px;color:#ff4d6d;margin:-8px 0 12px;text-align:center}
+    .cs-err.on{display:block}
+    .btn-secondary{width:100%;padding:13px;margin-top:10px;background:transparent;border:1px solid var(--border);border-radius:var(--r-md);color:var(--t1);font-size:14px;font-weight:600}
+    .cs-decline{display:block;width:100%;margin-top:14px;background:none;border:none;color:var(--t1);font-size:12px;text-decoration:underline}
+    .cs-step{display:none}
+    .cs-step.on{display:block}
+  </style>
+</head>
+<body>
+
+  <div class="auth-card">
+
+    <div class="logo-wrap">
+      <img src="../assets/playta-logo.png" alt="PLAYTA Logo" class="main-logo">
+    </div>
+
+    <div class="hdr" style="margin-bottom:22px">
+      <p class="hdr-eyebrow">Before you play</p>
+      <h1 class="hdr-hero" style="font-size:30px;letter-spacing:3px">PLAYTA</h1>
+    </div>
+
+    <div class="cs-steps" aria-hidden="true"><div class="cs-dot on" id="csDot1"></div><div class="cs-dot" id="csDot2"></div></div>
+    <p class="cs-stepname" id="csStepName">STEP 1 OF 2 &middot; PRIVACY POLICY</p>
+
+    <!-- ═════════ STEP 1: PRIVACY POLICY ═════════ -->
+    <section class="cs-step on" id="csStep1">
+      <div class="cs-box" tabindex="0">
+        <h2>Privacy Policy</h2>
+        <p class="cs-date">Please read this before you continue.</p>
+
+        <h3>What we collect</h3>
+        <ul>
+          <li>Account details: name, username, email and mobile number.</li>
+          <li>Game details: your Free Fire UID and in-game name, your team, and your match results and scores.</li>
+          <li>Wallet details: your balance, entries and transaction history.</li>
+          <li>Screenshots you upload as match proof.</li>
+        </ul>
+
+        <h3>Why we use it</h3>
+        <ul>
+          <li>To run your account, tournaments, teams and wallet.</li>
+          <li>To check results, pay prizes and settle disputes.</li>
+          <li>To find cheating, fake accounts and misuse, and keep matches fair.</li>
+        </ul>
+
+        <h3>Who can see it</h3>
+        <ul>
+          <li>Your in-game name and team details can be seen by other players in matches and teams.</li>
+          <li>PLAYTA admins can see your account, match and wallet records to run the platform.</li>
+          <li>We do not sell your personal data.</li>
+        </ul>
+
+        <h3>Your choices</h3>
+        <ul>
+          <li>You can update your game details in the Profile tab.</li>
+          <li>You can ask the PLAYTA team to correct or delete your account data, except records we must keep for payments or fair-play checks.</li>
+        </ul>
+
+        <h3>Keeping it safe</h3>
+        <p>Never share your password or OTP with anyone. PLAYTA staff will never ask for it.</p>
+      </div>
+      <button type="button" class="btn-primary" id="csContinue">CONTINUE</button>
+    </section>
+
+    <!-- ═════════ STEP 2: TERMS, FAIR PLAY & GUIDELINES ═════════ -->
+    <section class="cs-step" id="csStep2">
+      <div class="cs-box" tabindex="0">
+        <h2>Terms, Fair Play &amp; Guidelines</h2>
+        <p class="cs-date">By tapping "I Agree" you accept these rules.</p>
+
+        <h3>Your account</h3>
+        <ul>
+          <li>You must be old enough to play and enter paid contests under the law that applies to you.</li>
+          <li>One person, one account. Give true details. Do not share or sell your account.</li>
+          <li>You are responsible for everything done from your account.</li>
+        </ul>
+
+        <h3>Fair play</h3>
+        <ul>
+          <li>No hacks, cheats, scripts, emulators where banned, or any unfair help.</li>
+          <li>No team-ups with other squads, no ghosting or stream sniping, and no match fixing.</li>
+          <li>Upload only real, unedited result screenshots. Fake proof leads to a ban.</li>
+          <li>Be respectful. Abuse, threats and hate are not allowed.</li>
+        </ul>
+
+        <h3>Teams</h3>
+        <ul>
+          <li>Only registered PLAYTA players can join a team. Everyone in a team must have saved their UID and in-game name.</li>
+          <li>Team scores come from approved results. Admins can adjust a score or block a player from teams if rules are broken.</li>
+        </ul>
+
+        <h3>Matches, wallet and prizes</h3>
+        <ul>
+          <li>Entry fees, prizes and rules are shown on each tournament. Room ID and password are shared only with joined players and must not be shared further.</li>
+          <li>Results are checked by PLAYTA admins. Their decision on results and disputes is final.</li>
+          <li>Prizes are paid after the result is approved. Withdrawals can be checked before they are paid.</li>
+        </ul>
+
+        <h3>If rules are broken</h3>
+        <p>PLAYTA can give a warning, cancel a result, hold a prize, block a player from teams, or ban an account. Serious cases can lead to a permanent ban.</p>
+
+        <h3>Changes</h3>
+        <p>These rules can change. When they do, you will be asked to accept them again.</p>
+      </div>
+
+      <div class="cs-err" id="csErr"></div>
+      <button type="button" class="btn-primary" id="csAgree">I AGREE</button>
+      <button type="button" class="btn-secondary" id="csBack">BACK</button>
+      <button type="button" class="cs-decline" id="csDecline">I do not agree &mdash; log out</button>
+    </section>
+
+  </div>
+
+  <script src="../js/consent.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    var C = window.PlaytaConsent;
+    var review = /(^|[?&])review=1(&|$)/.test(window.location.search);
+    var HOME = '../index.html', LOGIN = 'index.html';
+    var privacyAt = null;
+
+    function $(id) { return document.getElementById(id); }
+
+    /* Not logged in -> login page. Already accepted -> home (unless ?review=1). */
+    if (!C.session()) { C.go(LOGIN); return; }
+    if (C.has() && !review) { C.go(HOME); return; }
+
+    function show(step) {
+      $('csStep1').classList.toggle('on', step === 1);
+      $('csStep2').classList.toggle('on', step === 2);
+      $('csDot2').classList.toggle('on', step === 2);
+      $('csStepName').textContent = step === 1 ? 'STEP 1 OF 2 \u00B7 PRIVACY POLICY' : 'STEP 2 OF 2 \u00B7 TERMS & FAIR PLAY';
+      var box = document.querySelector('#csStep' + step + ' .cs-box');
+      if (box) box.scrollTop = 0;
+      window.scrollTo(0, 0);
+    }
+
+    $('csContinue').addEventListener('click', function () { privacyAt = Date.now(); show(2); });
+    $('csBack').addEventListener('click', function () { show(1); });
+
+    $('csAgree').addEventListener('click', function () {
+      var ok = C.accept({ privacyAt: privacyAt || Date.now(), termsAt: Date.now() });
+      if (!ok) {
+        var e = $('csErr');
+        e.textContent = 'Could not save your choice on this phone. Please try again.';
+        e.classList.add('on');
+        return;
+      }
+      C.go(HOME);
+    });
+
+    $('csDecline').addEventListener('click', function () {
+      try { localStorage.removeItem('playta_user_sess'); } catch (e) { /* ignore */ }
+      C.go(LOGIN);
+    });
+  }());
+  </script>
+</body>
+</html>
