@@ -118,6 +118,28 @@ const GAMES_STORAGE_KEY = 'playta_games';
    Free Fire matches. */
 const GAMES_WITH_TOURNAMENTS = ['GAME-FF'];
 
+/* A game opens its tournament list when it is Free Fire (old matches have
+   no gameId) or when the admin has created at least one match for it. */
+function gameHasTournaments(gameId) {
+  if (GAMES_WITH_TOURNAMENTS.includes(gameId)) return true;
+  try {
+    return getAllTournaments().some((t) => t.gameId === gameId);
+  } catch (e) {
+    return false;
+  }
+}
+
+/* Total players a match holds. Matches made by the admin carry the format
+   they were created with; old ones keep the classic numbers. */
+function matchCapacity(t) {
+  const size = Number(t.teamSize), slots = Number(t.slotCount);
+  if (size >= 1 && slots >= 1) return size * slots;
+  return t.type === 'Squad' ? 48 : 50;
+}
+
+/* Which game's tournament list is open (Free Fire unless a tile says otherwise) */
+let currentListGameId = 'GAME-FF';
+
 const GAME_ICON_FALLBACK = 'data:image/svg+xml,' + encodeURIComponent(
   "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#8B949E' " +
   "stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>" +
@@ -164,7 +186,7 @@ function buildGameTile(game) {
   tile.className = 'game-tile' + (isLive ? ' active' : '');
   tile.dataset.game = String(game.slug || game.id || game.name).replace(/[^a-z0-9_-]/gi, '').toLowerCase();
   if (game.id) tile.dataset.gameId = String(game.id);
-  tile.dataset.hasTournaments = GAMES_WITH_TOURNAMENTS.includes(game.id) ? 'true' : 'false';
+  tile.dataset.hasTournaments = gameHasTournaments(game.id) ? 'true' : 'false';
 
   if (badge) {
     const ribbon = document.createElement('span');
@@ -234,7 +256,7 @@ function initGameSwitcher() {
         return;
       }
 
-      openTournamentListView();
+      openTournamentListView(tile.dataset.gameId || 'GAME-FF');
     });
   });
 }
@@ -1159,7 +1181,11 @@ function loadAdminMatches() {
       isJoined:       false,
       category:       m.category   || 'daily',
       roomId:         m.roomId     || '',
-      roomPassword:   m.roomPass   || ''
+      roomPassword:   m.roomPass   || '',
+      gameId:         m.gameId     || 'GAME-FF',
+      gameName:       m.gameName   || '',
+      teamSize:       m.teamSize   || 0,
+      slotCount:      m.slotCount  || 0
     }));
   } catch (e) {
     console.warn('Admin matches load error:', e);
@@ -1221,7 +1247,7 @@ function getJoinButtonState(t, capacity, isFull) {
    Bold big prize number, Free entry badge, live countdown
    instead of a static time, small right-aligned button. */
 function buildFreeMatchCard(t) {
-  const capacity = t.type === 'Squad' ? 48 : 50;
+  const capacity = matchCapacity(t);
   const isFull = t.joinedSlots >= capacity;
   const spotsLeft = Math.max(0, capacity - t.joinedSlots);
   const fillPercent = Math.min(100, Math.round((t.joinedSlots / capacity) * 100));
@@ -1282,7 +1308,7 @@ function buildFreeMatchCard(t) {
    Prize Pool, Entry Fee), small right-aligned button,
    Room ID/Password security box underneath. */
 function buildPaidMatchCard(t) {
-  const capacity = t.type === 'Squad' ? 48 : 50;
+  const capacity = matchCapacity(t);
   const isFull = t.joinedSlots >= capacity;
   const spotsLeft = Math.max(0, capacity - t.joinedSlots);
   const fillPercent = Math.min(100, Math.round((t.joinedSlots / capacity) * 100));
@@ -1361,8 +1387,12 @@ function bindMatchJoinButtons(container, onJoinedRerender) {
       /* ── 2. Build match in format join.html expects ── */
       const matchForJoin = {
         id:         match.matchId,
+        gameId:     match.gameId || 'GAME-FF',   /* old matches have no gameId = Free Fire */
         matchType:  match.type,
-        title:      'Free Fire Max - Match ' + match.matchId,
+        title:      (match.gameName || gameNameById(match.gameId)) + ' - Match ' + match.matchId,
+        gameName:   match.gameName || gameNameById(match.gameId),
+        teamSize:   match.teamSize  || 0,
+        slotCount:  match.slotCount || 0,
         entryFee:   match.entryFee,
         totalSlots: match.totalSlots,
         prizePool:  match.totalPrizePool,
@@ -1375,7 +1405,7 @@ function bindMatchJoinButtons(container, onJoinedRerender) {
       let upcoming = [];
       try { upcoming = JSON.parse(localStorage.getItem('upcoming_matches')) || []; } catch(e) {}
       const idx = upcoming.findIndex((m) => m.id === match.matchId);
-      if (idx >= 0) upcoming[idx] = matchForJoin;
+      if (idx >= 0) upcoming[idx] = Object.assign({}, upcoming[idx], matchForJoin);   /* keep date, room, stream... */
       else upcoming.push(matchForJoin);
       localStorage.setItem('upcoming_matches', JSON.stringify(upcoming));
 
@@ -1388,6 +1418,13 @@ function bindMatchJoinButtons(container, onJoinedRerender) {
   bindRoomBoxEvents(container);
 }
 
+/* name of a game from the admin list (Free Fire Max when unknown) */
+function gameNameById(gameId) {
+  const list = readAdminGames() || [];
+  const g = list.find((x) => x.id === (gameId || 'GAME-FF'));
+  return g ? g.name : 'Free Fire Max';
+}
+
 function renderPaidTournaments() {
   const scrollEl = document.getElementById('tlistScroll');
   if (!scrollEl) return;
@@ -1396,7 +1433,8 @@ function renderPaidTournaments() {
      - Admin-created: category === 'daily'
      - Hardcoded (no category): entryFee > 0 fallback */
   const matches = getAllTournaments()
-    .filter((t) => t.category ? t.category === 'daily' : t.entryFee > 0);
+    .filter((t) => t.category ? t.category === 'daily' : t.entryFee > 0)
+    .filter((t) => (t.gameId || 'GAME-FF') === currentListGameId);   /* only this game's matches */
 
   scrollEl.innerHTML = matches.length
     ? matches.map((t) => buildPaidMatchCard(t)).join('')
@@ -1437,9 +1475,17 @@ function renderHomeTournaments() {
   });
 }
 
-function openTournamentListView() {
+function openTournamentListView(gameId) {
   const view = document.getElementById('tournamentListView');
   if (!view) return;
+  currentListGameId = gameId || 'GAME-FF';
+
+  /* header shows the name + icon of the game that was tapped */
+  const game = (readAdminGames() || []).find((g) => g.id === currentListGameId);
+  const titleEl = view.querySelector('.tlist-header-title');
+  const logoEl  = view.querySelector('.tlist-header-logo');
+  if (titleEl) titleEl.textContent = game ? game.name : 'Free Fire Max';
+  if (logoEl && game) logoEl.src = resolveGameLogo(game.logoUrl);
   renderPaidTournaments();
   view.classList.add('show');
 }
