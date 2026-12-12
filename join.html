@@ -200,6 +200,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 .player-block { margin-bottom: 12px; }
 .player-block-label { font-size: 11px; font-weight: 700; color: var(--text-1); margin-bottom: 6px; }
 .player-inputs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* game-specific fields (js/game-fields.js) */
+.pf-label { display: block; font-size: 10.5px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+.pf-err { min-height: 0; font-size: 11.5px; font-weight: 600; color: var(--danger); margin-top: 4px; }
+.pf-err:empty { display: none; }
+.field-input.has-err { border-color: var(--danger); }
 
 .fee-summary { display: flex; align-items: center; justify-content: space-between; background: var(--bg-1); border: 1px solid var(--border-soft); border-radius: var(--radius-sm); padding: 13px 14px; margin: 16px 0 14px; }
 .fee-summary-label { font-size: 12.5px; color: var(--text-1); font-weight: 600; }
@@ -254,8 +259,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
       </div>
       <button class="booking-close-btn" onclick="closeBookingModal()" aria-label="Close">✕</button>
     </div>
-    <div class="booking-section-label">Team Details</div>
-    <div class="field">
+    <div class="booking-section-label" id="teamDetailsLabel">Team Details</div>
+    <div class="field" id="teamNameField">
       <label class="field-label" for="teamNameInput">Team Name</label>
       <input type="text" id="teamNameInput" class="field-input" placeholder="e.g. Alpha Wolves">
     </div>
@@ -271,6 +276,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 
 <div class="toast-container" id="toastContainer"></div>
 
+<script src="js/game-fields.js"></script>
 <script>
 /* ═══════════════════════════════════════════
    PLAYTA — JOIN MATCH
@@ -279,8 +285,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
      selectedMatchId   → which match the user tapped
    ═══════════════════════════════════════════ */
 
-const TEAM_SIZE       = { Solo: 1, Duo: 2, Squad: 4 };
-const TEAM_SLOT_COUNT = { Duo: 24, Squad: 12 };  // total team slots per match type
+/* How many players per team and how many slots this match has comes from
+   the game's "match format" (Admin -> Games -> Edit game), or from the match
+   itself when the admin created it (teamSize + slotCount). */
+let currentFormat = { name: 'Squad', teamSize: 4, slots: 12 };
+const FALLBACK_FORMATS = { Solo: { teamSize: 1, slots: 48 }, Duo: { teamSize: 2, slots: 24 }, Squad: { teamSize: 4, slots: 12 } };
+const isSoloFormat = () => currentFormat.teamSize === 1;
+const typeClass = (name) => 'type-' + String(name).toLowerCase().replace(/[^a-z0-9]/g, '');
 
 // Will be set from localStorage on init
 let currentMatchType  = 'Squad';
@@ -302,6 +313,14 @@ let teamSlots = Array.from({ length: 12 }, (_, i) => ({
 }));
 
 let activeTeamNumber = null;
+let activeSoloSlot   = null;     // slot number while the Solo details sheet is open
+
+/* Game this match belongs to + the player details that game asks for.
+   Fields come from Admin -> Games (registrationFields) or the game's default. */
+let activeMatchRef = null;
+let currentGame   = { id: 'GAME-FF' };
+let currentFields = [];
+window.PlaytaJoin = { lastRegistration: null };   // handy for the Firebase step later
 
 /* ─── Toast ───────────────────────────────── */
 function showToast(message, type = 'success') {
@@ -327,11 +346,22 @@ function escHtml(str) {
   return d.innerHTML;
 }
 
+function escAttr(str) {
+  return escHtml(str).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function currentUsername() {
+  try {
+    const s = JSON.parse(localStorage.getItem('playta_user_sess') || 'null');
+    return s && s.loggedIn ? String(s.username || s.name || '').trim() : '';
+  } catch (e) { return ''; }
+}
+
 /* ─── Master render ───────────────────────── */
 function renderAll() {
   // Update header badge & fee text
   const badge = document.getElementById('jmTypeBadge');
-  badge.className = 'match-type-badge type-' + currentMatchType.toLowerCase();
+  badge.className = 'match-type-badge ' + typeClass(currentMatchType);
   badge.textContent = currentMatchType;
   document.getElementById('jmFeeText').textContent =
     'Entry: ₹' + fmtUnits(entryFeePerPlayer) + ' / player';
@@ -339,7 +369,7 @@ function renderAll() {
   const soloGrid = document.getElementById('soloGrid');
   const teamGrid = document.getElementById('teamGrid');
 
-  if (currentMatchType === 'Solo') {
+  if (isSoloFormat()) {
     soloGrid.style.display = 'grid';
     teamGrid.style.display = 'none';
     renderSoloGrid();
@@ -353,7 +383,7 @@ function renderAll() {
 /* ─── SOLO grid ───────────────────────────── */
 function renderSoloGrid() {
   const joined = soloSlots.filter(s => s.status === 'joined').length;
-  document.getElementById('jmSlotsCount').textContent = joined + ' / 48 joined';
+  document.getElementById('jmSlotsCount').textContent = joined + ' / ' + soloSlots.length + ' joined';
 
   document.getElementById('soloGrid').innerHTML = soloSlots.map(slot => `
     <button class="solo-slot ${slot.status === 'joined' ? 'booked' : ''}"
@@ -368,15 +398,12 @@ function renderSoloGrid() {
 function joinSoloSlot(slotNumber) {
   const slot = soloSlots.find(s => s.slotNumber === slotNumber);
   if (!slot || slot.status === 'joined') return;
-  // TODO: replace with Firestore transaction before going live
-  slot.status = 'joined';
-  showToast('Slot #' + slotNumber + ' joined!');
-  renderSoloGrid();
+  openBookingModal(null, slotNumber);
 }
 
 /* ─── DUO / SQUAD team grid ───────────────── */
 function renderTeamGrid() {
-  const size   = TEAM_SIZE[currentMatchType];
+  const size   = currentFormat.teamSize;
   const total  = teamSlots.length;
   const booked = teamSlots.filter(t => t.status === 'booked').length;
   document.getElementById('jmSlotsCount').textContent = booked + ' / ' + total + ' teams';
@@ -400,24 +427,51 @@ function renderTeamGrid() {
 }
 
 /* ─── Booking modal ───────────────────────── */
-function openBookingModal(teamNumber) {
-  activeTeamNumber = teamNumber;
-  const size  = TEAM_SIZE[currentMatchType];
-  const total = entryFeePerPlayer * size;
+/* One block per player. Which boxes appear (IGN + UID, Riot ID, ...) depends
+   on the game of this match. Player 1 is pre-filled with the details the
+   player used last time for this game; every box stays editable. */
+function playerBlockHtml(i, size, saved) {
+  const cols = currentFields.length <= 2 ? currentFields.length : 1;
+  const boxes = currentFields.map(f => {
+    const val = i === 0 && saved[f.key] ? saved[f.key] : '';
+    return `
+      <div class="pf-wrap">
+        <label class="pf-label" for="pf_${i}_${f.key}">${escHtml(f.label)}${f.required ? '' : ' (optional)'}</label>
+        <input type="text" id="pf_${i}_${f.key}" class="field-input"
+               placeholder="${escAttr(f.placeholder)}" value="${escAttr(val)}" maxlength="${f.max}"
+               autocomplete="off" autocapitalize="off" spellcheck="false"
+               ${f.format === 'digits' ? 'inputmode="numeric"' : ''}>
+        <div class="pf-err" id="pfe_${i}_${f.key}"></div>
+      </div>`;
+  }).join('');
+  return `
+    <div class="player-block">
+      <div class="player-block-label">${size === 1 ? 'Your details' : 'Player ' + (i + 1)}</div>
+      <div class="player-inputs-row" style="grid-template-columns:repeat(${cols},1fr)">${boxes}</div>
+    </div>`;
+}
 
-  document.getElementById('bookingSubtitle').textContent =
-    'Team ' + teamNumber + ' · ' + currentMatchType + ' · ' + size + ' players';
+function openBookingModal(teamNumber, soloSlotNumber) {
+  const isSolo = soloSlotNumber !== undefined && soloSlotNumber !== null;
+  activeTeamNumber = isSolo ? null : teamNumber;
+  activeSoloSlot   = isSolo ? soloSlotNumber : null;
+
+  const size  = isSolo ? 1 : currentFormat.teamSize;
+  const total = entryFeePerPlayer * size;
+  const gameName = currentGame.name || 'Free Fire Max';
+
+  document.getElementById('bookingTitle').textContent = isSolo ? 'Join Solo Slot' : 'Book Team Slot';
+  document.getElementById('bookingSubtitle').textContent = isSolo
+    ? gameName + ' · Slot #' + soloSlotNumber + ' · Solo'
+    : gameName + ' · Team ' + teamNumber + ' · ' + currentMatchType + ' · ' + size + ' players';
+
+  document.getElementById('teamDetailsLabel').style.display = isSolo ? 'none' : '';
+  document.getElementById('teamNameField').style.display     = isSolo ? 'none' : '';
   document.getElementById('teamNameInput').value = '';
 
+  const saved = PlaytaGameFields.getSavedValues(currentUsername(), currentGame);
   document.getElementById('playerFieldsContainer').innerHTML =
-    Array.from({ length: size }, (_, i) => `
-      <div class="player-block">
-        <div class="player-block-label">Player ${i + 1}</div>
-        <div class="player-inputs-row">
-          <input type="text" id="playerIgn_${i}" class="field-input" placeholder="IGN">
-          <input type="text" id="playerUid_${i}" class="field-input" placeholder="UID">
-        </div>
-      </div>`).join('');
+    Array.from({ length: size }, (_, i) => playerBlockHtml(i, size, saved)).join('');
 
   document.getElementById('feeSummaryValue').textContent = '₹' + fmtUnits(total);
   document.getElementById('confirmPayBtn').textContent   = 'Confirm & Pay · ₹' + fmtUnits(total);
@@ -427,6 +481,7 @@ function openBookingModal(teamNumber) {
 function closeBookingModal() {
   document.getElementById('bookingOverlay').classList.remove('show');
   activeTeamNumber = null;
+  activeSoloSlot   = null;
 }
 
 document.getElementById('bookingOverlay').addEventListener('click', (e) => {
@@ -435,35 +490,114 @@ document.getElementById('bookingOverlay').addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeBookingModal();
 });
+document.getElementById('playerFieldsContainer').addEventListener('input', (e) => {
+  /* clear the red mark as soon as the player edits that box */
+  const el = e.target;
+  if (el && el.classList && el.classList.contains('has-err')) {
+    el.classList.remove('has-err');
+    const err = document.getElementById(el.id.replace(/^pf_/, 'pfe_'));
+    if (err) err.textContent = '';
+  }
+});
+
+function setFieldError(i, key, msg) {
+  const input = document.getElementById('pf_' + i + '_' + key);
+  const err   = document.getElementById('pfe_' + i + '_' + key);
+  if (input) input.classList.add('has-err');
+  if (err) err.textContent = msg;
+}
+
+function clearFieldErrors() {
+  document.querySelectorAll('#playerFieldsContainer .has-err').forEach(el => el.classList.remove('has-err'));
+  document.querySelectorAll('#playerFieldsContainer .pf-err').forEach(el => { el.textContent = ''; });
+}
+
+function collectPlayers(size) {
+  return Array.from({ length: size }, (_, i) => {
+    const values = {};
+    currentFields.forEach(f => {
+      const el = document.getElementById('pf_' + i + '_' + f.key);
+      values[f.key] = el ? el.value.trim() : '';
+    });
+    return values;
+  });
+}
 
 function confirmBooking() {
-  if (activeTeamNumber === null) return;
-  const size     = TEAM_SIZE[currentMatchType];
-  const teamName = document.getElementById('teamNameInput').value.trim();
+  const isSolo = activeSoloSlot !== null;
+  if (!isSolo && activeTeamNumber === null) return;
 
-  if (!teamName) { showToast('Please enter a team name', 'error'); return; }
+  const size = isSolo ? 1 : currentFormat.teamSize;
+  clearFieldErrors();
 
-  const roster = [];
-  for (let i = 0; i < size; i++) {
-    const ign = document.getElementById('playerIgn_' + i).value.trim();
-    const uid = document.getElementById('playerUid_' + i).value.trim();
-    if (!ign || !uid) {
-      showToast('Please fill in every player\u2019s IGN & UID', 'error');
-      return;
-    }
-    roster.push({ ign, uid });
+  let teamName = '';
+  if (!isSolo) {
+    teamName = document.getElementById('teamNameInput').value.trim();
+    if (!teamName) { showToast('Please enter a team name', 'error'); return; }
   }
+
+  /* 1. every box the game asks for must be valid */
+  const players = collectPlayers(size);
+  let firstBad = null;
+  players.forEach((values, i) => {
+    const r = PlaytaGameFields.validatePlayer(currentFields, values);
+    if (r.ok) { players[i] = r.clean; return; }
+    Object.keys(r.errors).forEach(k => {
+      setFieldError(i, k, r.errors[k]);
+      if (!firstBad) firstBad = { i, k };
+    });
+  });
+  if (firstBad) {
+    showToast('Please fix the highlighted details', 'error');
+    const el = document.getElementById('pf_' + firstBad.i + '_' + firstBad.k);
+    if (el) el.focus();
+    return;
+  }
+
+  /* 2. the same UID / ID cannot be used twice in one team */
+  const dup = PlaytaGameFields.findDuplicate(currentFields, players);
+  if (dup) {
+    setFieldError(dup.playerIndex, dup.key, dup.label + ' is already used by another player in this team');
+    showToast('Each player needs their own ' + dup.label, 'error');
+    return;
+  }
+
+  /* 3. the registration payload (what Firebase will receive later) */
+  const payload = {
+    gameId:    currentGame.id,
+    gameName:  currentGame.name || 'Free Fire Max',
+    matchId:   activeMatchRef ? activeMatchRef.id : null,
+    matchType: currentMatchType,
+    format:    { name: currentFormat.name, teamSize: currentFormat.teamSize, slots: currentFormat.slots },
+    slot:      isSolo ? { type: 'solo', number: activeSoloSlot } : { type: 'team', number: activeTeamNumber },
+    teamName:  isSolo ? null : teamName,
+    players:   players.map((fields, i) => ({ player: i + 1, fields })),
+    username:  currentUsername(),
+    createdAt: Date.now()
+  };
 
   // TODO: open Razorpay checkout here.
   // Only mark the slot booked INSIDE Razorpay's success callback.
-  const team = teamSlots.find(t => t.teamNumber === activeTeamNumber);
-  team.status   = 'booked';
-  team.teamName = teamName;
-  team.roster   = roster;
+  if (isSolo) {
+    const slot = soloSlots.find(s => s.slotNumber === activeSoloSlot);
+    slot.status = 'joined';
+    slot.registration = payload;
+    showToast('Slot #' + activeSoloSlot + ' joined!');
+  } else {
+    const team = teamSlots.find(t => t.teamNumber === activeTeamNumber);
+    team.status   = 'booked';
+    team.teamName = teamName;
+    team.roster   = payload.players;
+    team.registration = payload;
+    showToast('Team ' + activeTeamNumber + ' booked!');
+  }
+  window.PlaytaJoin.lastRegistration = payload;
 
-  showToast('Team ' + activeTeamNumber + ' booked!');
+  /* remember player 1's details for next time (this game only) */
+  PlaytaGameFields.saveValues(currentUsername(), currentGame, players[0]);
+
   closeBookingModal();
-  renderTeamGrid();
+  renderAll();
 }
 
 /* ═══════════════════════════════════════════
@@ -501,23 +635,42 @@ function confirmBooking() {
   }
 
   // ── Valid match found — set context ──
+  activeMatchRef = activeMatch;
+  /* Matches made before multi-game support have no gameId: they are Free Fire. */
+  currentGame   = PlaytaGameFields.findGame(activeMatch.gameId || 'GAME-FF');
+  currentFields = PlaytaGameFields.fieldsFor(currentGame);
   currentMatchType  = activeMatch.matchType || 'Squad';
   entryFeePerPlayer = Number(activeMatch.entryFee) || 0;
 
-  // Re-build teamSlots with the correct count for this match type
-  // Duo → 24 team slots (24×2 = 48 players)
-  // Squad → 12 team slots (12×4 = 48 players)
-  const slotCount = TEAM_SLOT_COUNT[currentMatchType] || 12;
-  teamSlots = Array.from({ length: slotCount }, (_, i) => ({
-    teamNumber: i + 1,
-    status: 'open',
-    teamName: null,
-    roster: []
-  }));
+  /* Work out the format of this match. Order:
+       1. numbers saved on the match by the admin (teamSize + slotCount)
+       2. the game's own format with this name (Admin -> Games)
+       3. the classic Solo 48 / Duo 24 / Squad 12 (old matches) */
+  const own = PlaytaGameFields.findFormat(currentGame, currentMatchType);
+  const fb  = FALLBACK_FORMATS[currentMatchType] || FALLBACK_FORMATS.Squad;
+  if (Number(activeMatch.teamSize) >= 1 && Number(activeMatch.slotCount) >= 1) {
+    currentFormat = { name: currentMatchType, teamSize: Math.floor(Number(activeMatch.teamSize)), slots: Math.floor(Number(activeMatch.slotCount)) };
+  } else if (own) {
+    currentFormat = { name: currentMatchType, teamSize: own.teamSize, slots: own.slots };
+  } else {
+    currentFormat = { name: currentMatchType, teamSize: fb.teamSize, slots: fb.slots };
+  }
+
+  /* Re-build the slots: Solo = one slot per player, otherwise one per team */
+  if (isSoloFormat()) {
+    soloSlots = Array.from({ length: currentFormat.slots }, (_, i) => ({ slotNumber: i + 1, status: 'open' }));
+  } else {
+    teamSlots = Array.from({ length: currentFormat.slots }, (_, i) => ({
+      teamNumber: i + 1,
+      status: 'open',
+      teamName: null,
+      roster: []
+    }));
+  }
 
   // Update header with real match data
   document.getElementById('jmMatchTitle').textContent = activeMatch.title;
-  document.getElementById('jmTypeBadge').className    = 'match-type-badge type-' + currentMatchType.toLowerCase();
+  document.getElementById('jmTypeBadge').className    = 'match-type-badge ' + typeClass(currentMatchType);
   document.getElementById('jmTypeBadge').textContent  = currentMatchType;
   document.getElementById('jmFeeText').textContent    = 'Entry: ₹' + fmtUnits(entryFeePerPlayer) + ' / player';
 
