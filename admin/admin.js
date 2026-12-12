@@ -1175,7 +1175,54 @@
       });
     }
 
-    function openModal()  { modal.classList.remove('hidden'); }
+    /* ── Game-aware form: Game -> Match Type (formats) + Map list ──
+       Formats and maps come from Admin -> Games (js/game-fields.js). */
+    var gameSel = document.getElementById('mfGame');
+    var typeSel = document.getElementById('mfType');
+    var mapSel  = document.getElementById('mfMap');
+    var fmtHint = document.getElementById('mfFormatHint');
+
+    function listGames() {
+      var g = lsGet('playta_games');
+      g = Array.isArray(g) ? g.filter(function(x) { return x && x.id && x.enabled !== false; }) : [];
+      return g.length ? g : [{ id: 'GAME-FF', name: 'Free Fire Max' }];
+    }
+    function gameById(id) {
+      var l = listGames();
+      for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
+      return { id: id };
+    }
+    function fmtLabel(f) {
+      return f.name + ' (' + (f.teamSize === 1 ? f.slots + ' players' : f.slots + ' teams x ' + f.teamSize) + ')';
+    }
+    function refreshGameForm() {
+      var GF = window.PlaytaGameFields;
+      if (!GF || !gameSel || !typeSel || !mapSel) return;
+      var game = gameById(gameSel.value);
+      var keepType = typeSel.value, keepMap = mapSel.value;
+      typeSel.innerHTML = GF.formatsFor(game).map(function(f) {
+        return '<option value="' + esc(f.name) + '">' + esc(fmtLabel(f)) + '</option>';
+      }).join('');
+      if (Array.prototype.some.call(typeSel.options, function(o) { return o.value === keepType; })) typeSel.value = keepType;
+      mapSel.innerHTML = GF.mapsFor(game).map(function(m) { return '<option>' + esc(m) + '</option>'; }).join('');
+      if (Array.prototype.some.call(mapSel.options, function(o) { return o.value === keepMap; })) mapSel.value = keepMap;
+      if (fmtHint) fmtHint.textContent = 'Match types and maps come from Games -> Edit game for ' + (game.name || 'this game') + '.';
+      var cat = document.getElementById('mfCategory'), ch = document.getElementById('categoryHint');
+      if (cat && ch && cat.value === 'daily') {
+        ch.innerHTML = '⚡ Will appear inside the <strong style="color:#00E5FF">' + esc(game.name || 'game') + '</strong> tournament list';
+      }
+    }
+    function fillGameSelect() {
+      if (!gameSel) return;
+      var keep = gameSel.value;
+      gameSel.innerHTML = listGames().map(function(g) { return '<option value="' + esc(g.id) + '">' + esc(g.name || g.id) + '</option>'; }).join('');
+      if (Array.prototype.some.call(gameSel.options, function(o) { return o.value === keep; })) gameSel.value = keep;
+      refreshGameForm();
+    }
+    if (gameSel) gameSel.addEventListener('change', refreshGameForm);
+    if (catSelect) catSelect.addEventListener('change', refreshGameForm);
+
+    function openModal()  { fillGameSelect(); modal.classList.remove('hidden'); }
     function closeModal() { modal.classList.add('hidden'); }
 
     if (openBtn)   openBtn.addEventListener('click', openModal);
@@ -1204,14 +1251,27 @@
         if (!prize) { showToast('Enter a prize pool', 'error'); return; }
         if (!dateV) { showToast('Select a match date', 'error'); return; }
 
-        var slots     = type === 'Solo' ? 48 : type === 'Duo' ? 24 : 12;
+        /* the game + its format decide the team size and number of slots */
+        var gameId   = gameSel ? gameSel.value : 'GAME-FF';
+        var gameObj  = gameById(gameId);
+        var gameName = gameObj.name || 'Free Fire Max';
+        var GFm      = window.PlaytaGameFields;
+        var fmt      = GFm ? GFm.findFormat(gameObj, type) : null;
+        var teamSize  = fmt ? fmt.teamSize : (type === 'Solo' ? 1 : type === 'Duo' ? 2 : 4);
+        var slotCount = fmt ? fmt.slots    : (type === 'Solo' ? 48 : type === 'Duo' ? 24 : 12);
+        var slots     = teamSize * slotCount;           /* total players in the match */
         var matchDate = new Date(dateV + (timeV ? 'T' + timeV : 'T18:00')).getTime();
+        var matchId   = generateMatchId();
 
         var newMatch = {
-          id:          generateMatchId(),
+          id:          matchId,
+          gameId:      gameId,
+          gameName:    gameName,
           matchType:   type,
+          teamSize:    teamSize,
+          slotCount:   slotCount,
           category:    category,
-          title:       'Free Fire Max - Match ' + generateMatchId(),
+          title:       gameName + ' - Match ' + matchId,
           entryFee:    entry,
           prizePool:   prize,
           perKill:     kill,

@@ -887,6 +887,7 @@
           <button class="ft-btn active" data-tab="teams-tab-list">Teams</button>
           <button class="ft-btn" data-tab="teams-tab-settings">Settings</button>
           <button class="ft-btn" data-tab="teams-tab-players">Players</button>
+          <button class="ft-btn" data-tab="teams-tab-requests">Requests</button>
         </div>
 
         <!-- ── Teams list ── -->
@@ -971,6 +972,14 @@
             <input type="number" class="mf-input tm-num" id="tmsMaxScore" min="0" max="10000000" step="any">
           </div>
           </div>
+          <div class="tm-card">
+            <h3>Team invites</h3>
+            <p class="tm-note">A Duo / Squad leader invites a registered player by username. The player answers in the Inbox (bell button).</p>
+          <div class="tm-row">
+            <div><div class="tm-row-label">Invite expires after (hours)</div><div class="tm-row-hint">1 to 168. An unanswered invite becomes Expired.</div></div>
+            <input type="number" class="mf-input tm-num" id="tmsExpiry" min="1" max="168" step="1">
+          </div>
+          </div>
           <div id="tmsError" class="login-error hidden"></div>
           <div class="tm-actions">
             <button class="btn-primary-sm" id="tmsSaveBtn">Save settings</button>
@@ -1008,6 +1017,29 @@
             </table>
             </div>
             <div class="table-empty hidden" id="tmNoAdjust"><p>No manual score changes</p></div>
+          </div>
+        </div>
+
+        <!-- ── Requests (team invites) ── -->
+        <div id="teams-tab-requests" class="feat-tab-content">
+          <div class="section-toolbar">
+            <div class="st-left">
+              <div class="st-search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input type="text" id="tmReqSearch" placeholder="Search team or player..."></div>
+              <select class="st-filter" id="tmReqStatusFilter">
+                <option value="all">All status</option><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="declined">Declined</option><option value="cancelled">Cancelled</option><option value="expired">Expired</option>
+              </select>
+            </div>
+            <div class="st-right"><button class="btn-export" data-tm-action="req-clear">Clear finished</button></div>
+          </div>
+          <div class="table-card full">
+            <div class="tc-header"><h3>Team invites</h3><span class="badge badge-active" id="tmReqCount">0 invites</span></div>
+            <div style="overflow-x:auto">
+            <table class="admin-table">
+              <thead><tr><th>Team</th><th>From</th><th>To</th><th>Status</th><th>Sent</th><th>Expires / closed</th><th>Action</th></tr></thead>
+              <tbody id="tmReqBody"></tbody>
+            </table>
+            </div>
+            <div class="table-empty hidden" id="tmNoReq"><p>No invites to show</p></div>
           </div>
         </div>
       </section>
@@ -1189,6 +1221,11 @@
       </button>
     </div>
     <div class="modal-body">
+      <div class="mf-group full">
+        <label>Game</label>
+        <select class="mf-input" id="mfGame"><option value="GAME-FF">Free Fire Max</option></select>
+        <p id="mfFormatHint" style="font-size:11px;color:var(--t1);margin-top:5px"></p>
+      </div>
       <div class="mf-row">
         <div class="mf-group">
           <label>Tournament Type <span style="color:var(--t1);font-weight:400">(controls where it shows)</span></label>
@@ -1485,6 +1522,7 @@
 
 <script src="admin.js"></script>
 <script src="../js/teams.js"></script>
+<script src="../js/game-fields.js"></script>
 <script src="teams-admin.js"></script>
 
 <!-- Game CMS — localStorage based (no Firebase needed yet) -->
@@ -1537,7 +1575,9 @@
             : '<div style="width:36px;height:36px;border-radius:8px;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:18px">🎮</div>'
           )+
         '</td>'+
-        '<td><p style="font-weight:600">'+esc(g.name)+'</p><p style="font-size:11px;color:var(--t1)">'+esc(g.description||'')+'</p></td>'+
+        '<td><p style="font-weight:600">'+esc(g.name)+'</p><p style="font-size:11px;color:var(--t1)">'+esc(g.description||'')+'</p>'+
+          '<p style="font-size:11px;color:var(--t1)">Asks: '+esc(window.PlaytaGameFields ? window.PlaytaGameFields.fieldsFor(g).map(function(f){return f.label;}).join(', ') : '')+'</p>'+
+          '<p style="font-size:11px;color:var(--t1)">Formats: '+esc(window.PlaytaGameFields ? window.PlaytaGameFields.formatsFor(g).map(function(f){return f.name+' '+f.slots+(f.teamSize===1?'':'x'+f.teamSize);}).join(' · ') : '')+'</p></td>'+
         '<td style="color:var(--t1);font-size:12px;font-family:monospace">'+esc(g.slug||'')+'</td>'+
         '<td><span class="badge badge-'+(g.status==='LIVE'?'active':'banned')+'">'+(g.status==='LIVE'?'🟢 LIVE':'🔴 COMING SOON')+'</span></td>'+
         '<td>'+(g.badgeText?'<span style="background:'+(g.badgeColor||'#FF4C4C')+';color:#fff;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700">'+esc(g.badgeText)+'</span>':'<span style="color:var(--t2)">—</span>')+'</td>'+
@@ -1616,6 +1656,27 @@
               <span class="toggle-slider"></span>
             </label>
           </div>
+          <div class="mf-group full">
+            <label>Player details to ask when joining <span style="color:var(--t1);font-size:11px">(up to 5 boxes)</span></label>
+            <div id="gmFields"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+              <button type="button" class="btn-cancel" id="gmFieldAdd">+ Add box</button>
+              <button type="button" class="btn-cancel" id="gmFieldReset">Use default for this game</button>
+            </div>
+          </div>
+          <div class="mf-group full">
+            <label>Match formats <span style="color:var(--t1);font-size:11px">(slots players see when joining)</span></label>
+            <div id="gmFormats"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+              <button type="button" class="btn-cancel" id="gmFormatAdd">+ Add format</button>
+              <button type="button" class="btn-cancel" id="gmFormatReset">Use default for this game</button>
+            </div>
+            <p style="font-size:11px;color:var(--t1);margin-top:6px">Solo: slots = players. Duo / Squad / team formats: slots = teams. Example BGMI Squad: 4 players per team x 25 slots = 100 players.</p>
+          </div>
+          <div class="mf-group full">
+            <label>Maps <span style="color:var(--t1);font-size:11px">(comma separated, shown in Create Match)</span></label>
+            <input type="text" class="mf-input" id="gmMaps" maxlength="200" placeholder="e.g. Erangel, Miramar, Sanhok" value="${esc(game ? window.PlaytaGameFields.mapsFor(game).join(', ') : window.PlaytaGameFields.defaultMapsFor(null).join(', '))}">
+          </div>
           <div id="gameFormErr" class="login-error hidden"></div>
         </div>
         <div class="modal-footer">
@@ -1626,8 +1687,117 @@
     `;
     document.body.appendChild(d);
 
-    document.getElementById('gmName').addEventListener('input', function() {
-      /* No Firestore here — just local */
+    /* ── Player-details editor (registrationFields) ── */
+    var GF = window.PlaytaGameFields;
+    var fieldsBox = document.getElementById('gmFields');
+
+    function fieldRowHtml(f) {
+      var fmt = ['text','digits','riot'].map(function(v) {
+        var name = v==='text' ? 'Any text' : v==='digits' ? 'Digits only' : 'Riot ID (Name#TAG)';
+        return '<option value="'+v+'"'+(f.format===v?' selected':'')+'>'+name+'</option>';
+      }).join('');
+      var riot = f.format==='riot';
+      return '<div class="gf-row" data-key="'+esc(f.key||'')+'" style="border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px">'+
+        '<div class="mf-row">'+
+          '<div class="mf-group"><label>Box name</label><input type="text" class="mf-input gf-label" maxlength="30" placeholder="e.g. UID" value="'+esc(f.label)+'"></div>'+
+          '<div class="mf-group"><label>Hint inside box</label><input type="text" class="mf-input gf-ph" maxlength="40" placeholder="e.g. Free Fire UID" value="'+esc(f.placeholder)+'"></div>'+
+        '</div>'+
+        '<div class="mf-row">'+
+          '<div class="mf-group"><label>Format</label><select class="mf-input gf-format">'+fmt+'</select></div>'+
+          '<div class="mf-group"><label>Min length</label><input type="number" class="mf-input gf-min" min="1" max="64" value="'+f.min+'"'+(riot?' disabled':'')+'></div>'+
+          '<div class="mf-group"><label>Max length</label><input type="number" class="mf-input gf-max" min="1" max="64" value="'+f.max+'"'+(riot?' disabled':'')+'></div>'+
+        '</div>'+
+        '<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:13px">'+
+          '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="gf-req"'+(f.required!==false?' checked':'')+'> Required</label>'+
+          '<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="gf-uniq"'+(f.unique?' checked':'')+'> Must differ for every player</label>'+
+          '<button type="button" class="action-btn danger gf-del" style="margin-left:auto">Remove</button>'+
+        '</div></div>';
+    }
+
+    function drawFields(list) {
+      fieldsBox.innerHTML = list.map(fieldRowHtml).join('');
+    }
+
+    function readFields() {
+      return Array.prototype.map.call(fieldsBox.querySelectorAll('.gf-row'), function(r) {
+        return {
+          key: r.getAttribute('data-key') || '',
+          label: r.querySelector('.gf-label').value,
+          placeholder: r.querySelector('.gf-ph').value,
+          format: r.querySelector('.gf-format').value,
+          min: r.querySelector('.gf-min').value,
+          max: r.querySelector('.gf-max').value,
+          required: r.querySelector('.gf-req').checked,
+          unique: r.querySelector('.gf-uniq').checked
+        };
+      });
+    }
+
+    drawFields(game ? GF.fieldsFor(game) : GF.defaultsFor(null));
+
+    fieldsBox.addEventListener('click', function(e) {
+      var del = e.target.closest('.gf-del');
+      if(del) del.closest('.gf-row').remove();
+    });
+    fieldsBox.addEventListener('change', function(e) {
+      if(!e.target.classList.contains('gf-format')) return;
+      var row = e.target.closest('.gf-row'), riot = e.target.value==='riot';
+      row.querySelector('.gf-min').disabled = riot;
+      row.querySelector('.gf-max').disabled = riot;
+      if(riot) { row.querySelector('.gf-min').value = 5; row.querySelector('.gf-max').value = 22; }
+    });
+    document.getElementById('gmFieldAdd').addEventListener('click', function() {
+      var cur = readFields();
+      if(cur.length >= GF.MAX_FIELDS) { showToast('Maximum '+GF.MAX_FIELDS+' boxes per game','error'); return; }
+      cur.push({key:'', label:'', placeholder:'', format:'text', min:2, max:30, required:true, unique:false});
+      drawFields(cur);
+    });
+    document.getElementById('gmFieldReset').addEventListener('click', function() {
+      drawFields(GF.defaultsFor({
+        id: game ? game.id : '',
+        slug: game ? game.slug : '',
+        name: (document.getElementById('gmName')||{}).value || ''
+      }));
+    });
+
+    /* ── Match formats editor (matchFormats) ── */
+    var formatsBox = document.getElementById('gmFormats');
+    function formatRowHtml(f) {
+      return '<div class="gfm-row" style="display:flex;gap:8px;align-items:flex-end;margin-bottom:8px;flex-wrap:wrap">'+
+        '<div class="mf-group" style="flex:2;min-width:110px"><label>Name</label><input type="text" class="mf-input gfm-name" maxlength="20" placeholder="e.g. Squad" value="'+esc(f.name)+'"></div>'+
+        '<div class="mf-group" style="flex:1;min-width:80px"><label>Players per team</label><input type="number" class="mf-input gfm-size" min="1" max="10" value="'+f.teamSize+'"></div>'+
+        '<div class="mf-group" style="flex:1;min-width:80px"><label>Slots</label><input type="number" class="mf-input gfm-slots" min="1" max="200" value="'+f.slots+'"></div>'+
+        '<div style="flex-basis:100%;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--t1)"><span class="gfm-total"></span><button type="button" class="action-btn danger gfm-del">Remove</button></div>'+
+      '</div>';
+    }
+    function updateFormatTotals() {
+      Array.prototype.forEach.call(formatsBox.querySelectorAll('.gfm-row'), function(r) {
+        var s = parseInt(r.querySelector('.gfm-size').value,10)||0, n = parseInt(r.querySelector('.gfm-slots').value,10)||0;
+        r.querySelector('.gfm-total').textContent = s && n ? (s===1 ? n+' players in a match' : n+' teams x '+s+' = '+(n*s)+' players in a match') : '';
+      });
+    }
+    function drawFormats(list) { formatsBox.innerHTML = list.map(formatRowHtml).join(''); updateFormatTotals(); }
+    function readFormats() {
+      return Array.prototype.map.call(formatsBox.querySelectorAll('.gfm-row'), function(r) {
+        return { name: r.querySelector('.gfm-name').value, teamSize: r.querySelector('.gfm-size').value, slots: r.querySelector('.gfm-slots').value };
+      });
+    }
+    drawFormats(game ? GF.formatsFor(game) : GF.defaultFormatsFor(null));
+    formatsBox.addEventListener('input', updateFormatTotals);
+    formatsBox.addEventListener('click', function(e) {
+      var del = e.target.closest('.gfm-del');
+      if(del) del.closest('.gfm-row').remove();
+    });
+    document.getElementById('gmFormatAdd').addEventListener('click', function() {
+      var cur = readFormats();
+      if(cur.length >= GF.MAX_FORMATS) { showToast('Maximum '+GF.MAX_FORMATS+' formats per game','error'); return; }
+      cur.push({name:'', teamSize:1, slots:20});
+      drawFormats(cur);
+    });
+    document.getElementById('gmFormatReset').addEventListener('click', function() {
+      var probe = {id: game ? game.id : '', slug: game ? game.slug : '', name: (document.getElementById('gmName')||{}).value || ''};
+      drawFormats(GF.defaultFormatsFor(probe));
+      document.getElementById('gmMaps').value = GF.defaultMapsFor(probe).join(', ');
     });
 
     document.getElementById('saveGameBtn').addEventListener('click', function() {
@@ -1643,17 +1813,47 @@
 
       if(!name) { if(errEl){errEl.textContent='Game name is required';errEl.classList.remove('hidden');} return; }
 
+      var rawFields = readFields();
+      var fieldErr = '';
+      if(!rawFields.length) fieldErr = 'Add at least one player-details box';
+      rawFields.forEach(function(f, i) {
+        if(fieldErr) return;
+        if(!String(f.label).trim()) { fieldErr = 'Box '+(i+1)+' needs a name'; return; }
+        if(f.format !== 'riot' && parseInt(f.min,10) > parseInt(f.max,10)) fieldErr = '"'+f.label+'": min length cannot be bigger than max length';
+      });
+      if(fieldErr) { if(errEl){errEl.textContent=fieldErr;errEl.classList.remove('hidden');} return; }
+      var registrationFields = GF.normalize(rawFields);
+
+      var rawFormats = readFormats();
+      var formatErr = '';
+      if(!rawFormats.length) formatErr = 'Add at least one match format';
+      var seenNames = {};
+      rawFormats.forEach(function(f, i) {
+        if(formatErr) return;
+        var nm = String(f.name).trim();
+        if(!nm) { formatErr = 'Format '+(i+1)+' needs a name'; return; }
+        if(seenNames[nm.toLowerCase()]) { formatErr = 'Two formats are named "'+nm+'"'; return; }
+        seenNames[nm.toLowerCase()] = true;
+        var s = parseInt(f.teamSize,10), n = parseInt(f.slots,10);
+        if(!(s >= 1 && s <= 10)) formatErr = '"'+nm+'": players per team must be 1 to 10';
+        else if(!(n >= 1 && n <= 200)) formatErr = '"'+nm+'": slots must be 1 to 200';
+      });
+      if(formatErr) { if(errEl){errEl.textContent=formatErr;errEl.classList.remove('hidden');} return; }
+      var matchFormats = GF.normalizeFormats(rawFormats);
+      var maps = GF.normalizeMaps((document.getElementById('gmMaps')||{}).value);
+      if(!maps.length) maps = GF.defaultMapsFor({id: game ? game.id : '', slug: '', name: name});
+
       var slug = name.toLowerCase().replace(/[^a-z0-9\s-]/g,'').replace(/\s+/g,'-');
       var games = getGames();
 
       if(game) {
         var idx = games.findIndex(function(g){return g.id===game.id;});
         if(idx>=0) {
-          games[idx] = Object.assign(games[idx], {name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug});
+          games[idx] = Object.assign(games[idx], {name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug,registrationFields,matchFormats,maps});
         }
         showToast('✅ "'+name+'" updated','success');
       } else {
-        games.push({id:'GAME-'+Date.now(),name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug,createdAt:Date.now()});
+        games.push({id:'GAME-'+Date.now(),name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug,registrationFields,matchFormats,maps,createdAt:Date.now()});
         showToast('✅ "'+name+'" created','success');
       }
 
