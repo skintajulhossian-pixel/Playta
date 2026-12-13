@@ -425,3 +425,54 @@
 }
 #inboxModal .inbox-btn.is-yes { background: var(--grad); border: none; color: #08120a; }
 #inboxModal .inbox-btn.is-no { background: transparent; border: 1px solid var(--border); color: var(--text-1); }
+
+/* ═══════════════════════════════════════════════════════════
+   STEP 3 — Match Rules box, My Matches extras
+═══════════════════════════════════════════════════════════ */
+.match-rules-btn {
+  display: block;
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 9px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.mm-slot-line {
+  margin: 6px 0 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cyan);
+  word-break: break-word;
+}
+.mm-registered-badge.is-live { color: var(--danger, #ff4d6d); border-color: rgba(255, 77, 109, 0.5); }
+
+#rulesModal .rules-grid {
+  background: var(--bg-1);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 4px 12px;
+  margin: 0 0 12px;
+}
+#rulesModal .rules-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border-soft);
+}
+#rulesModal .rules-row:last-child { border-bottom: none; }
+#rulesModal .rules-row span { color: var(--text-2); }
+#rulesModal .rules-row b { color: var(--text-0); text-align: right; word-break: break-word; }
+#rulesModal .rules-note { font-size: 12px; line-height: 1.45; color: var(--text-2); margin: 0 0 14px; word-break: break-word; }
+#rulesModal .rules-list { margin: 0 0 14px 18px; padding: 0; }
+#rulesModal .rules-list li { font-size: 13px; line-height: 1.5; color: var(--text-1); margin-bottom: 5px; }
+#rulesModal .modal-close-btn { margin-top: 6px; }
