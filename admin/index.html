@@ -817,7 +817,10 @@
         <div class="audit-log-card" style="margin-top:20px">
           <div class="tc-header">
             <h3>🔍 Audit Log — Recent Activity</h3>
-            <button class="btn-export" id="clearAuditBtn">Clear Logs</button>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <select class="st-filter" id="auditFilter"><option value="all">All activity</option><option value="ops">Match &amp; money</option></select>
+              <button class="btn-export" id="clearAuditBtn">Clear Logs</button>
+            </div>
           </div>
           <div id="auditLogContainer" style="overflow-x:auto"></div>
         </div>
@@ -1440,6 +1443,10 @@
     <div class="modal-body">
       <div class="mf-group full"><label>Banner Title</label><input type="text" class="mf-input" id="bannerTitle" placeholder="Banner title"></div>
       <div class="mf-group full"><label>Image URL</label><input type="text" class="mf-input" id="bannerUrl" placeholder="https://example.com/banner.jpg"></div>
+      <div class="mf-group full"><label>…or upload a picture <span style="color:var(--t1);font-weight:400">(made small and saved as WebP)</span></label>
+        <input type="file" accept="image/*" id="bannerFile" class="mf-input">
+        <p id="bannerFileNote" style="font-size:11px;color:var(--t1);margin-top:5px"></p>
+        <img id="bannerFilePreview" alt="" style="display:none;max-width:100%;max-height:110px;border-radius:8px;margin-top:6px"></div>
       <div class="mf-group full"><label>Destination / Action URL</label><input type="text" class="mf-input" id="bannerDest" placeholder="#matches or external URL"></div>
       <div class="mf-row">
         <div class="mf-group"><label>Order / Priority</label><input type="number" class="mf-input" id="bannerOrder" value="1" min="1"></div>
@@ -1523,6 +1530,7 @@
 <script src="admin.js"></script>
 <script src="../js/teams.js"></script>
 <script src="../js/game-fields.js"></script>
+<script src="../js/image-tools.js"></script>
 <script src="teams-admin.js"></script>
 
 <!-- Game CMS — localStorage based (no Firebase needed yet) -->
@@ -1632,7 +1640,9 @@
           <div class="mf-row">
             <div class="mf-group">
               <label>Logo URL <span style="color:var(--t1);font-size:11px">(paste image URL)</span></label>
-              <input type="url" class="mf-input" id="gmLogoUrl" placeholder="https://..." value="${game?game.logoUrl||'':''}">
+              <input type="url" class="mf-input" id="gmLogoUrl" placeholder="https://..." value="${game&&game.logoUrl&&game.logoUrl.indexOf('data:')!==0?esc(game.logoUrl):''}">
+              <input type="file" accept="image/*" id="gmLogoFile" class="mf-input" style="margin-top:6px">
+              <p id="gmLogoNote" style="font-size:11px;color:var(--t1);margin-top:5px">${game&&game.logoUrl&&game.logoUrl.indexOf('data:')===0?'Uploaded picture is in use. Choose another picture to replace it.':'Or upload a picture. It is made small and saved as WebP.'}</p>
             </div>
             <div class="mf-group">
               <label>Display Order</label>
@@ -1676,6 +1686,10 @@
           <div class="mf-group full">
             <label>Maps <span style="color:var(--t1);font-size:11px">(comma separated, shown in Create Match)</span></label>
             <input type="text" class="mf-input" id="gmMaps" maxlength="200" placeholder="e.g. Erangel, Miramar, Sanhok" value="${esc(game ? window.PlaytaGameFields.mapsFor(game).join(', ') : window.PlaytaGameFields.defaultMapsFor(null).join(', '))}">
+          </div>
+          <div class="mf-group full">
+            <label>Match rules shown to players <span style="color:var(--t1);font-size:11px">(one rule per line)</span></label>
+            <textarea class="mf-input" id="gmRules" rows="5" maxlength="1200" style="resize:vertical">${esc(game && game.rules ? (Array.isArray(game.rules) ? game.rules.join('\n') : String(game.rules)) : window.PlaytaGameFields.RULES_PRESET.join('\n'))}</textarea>
           </div>
           <div id="gameFormErr" class="login-error hidden"></div>
         </div>
@@ -1760,6 +1774,22 @@
       }));
     });
 
+    /* ── Logo upload: made small, saved as WebP ── */
+    var logoFile = document.getElementById('gmLogoFile');
+    var logoNote = document.getElementById('gmLogoNote');
+    var uploadedLogo = (game && game.logoUrl && game.logoUrl.indexOf('data:') === 0) ? game.logoUrl : '';
+    if (logoFile) logoFile.addEventListener('change', function() {
+      var f = logoFile.files && logoFile.files[0];
+      if (!f) return;
+      if (!window.PlaytaImage) { logoNote.textContent = 'Picture tools did not load. Refresh the page.'; return; }
+      logoNote.textContent = 'Making the picture small…';
+      window.PlaytaImage.compress(f, { maxW: 160, maxH: 160, maxBytes: 40 * 1024 }).then(function(r) {
+        uploadedLogo = r.dataUrl;
+        document.getElementById('gmLogoUrl').value = '';
+        logoNote.textContent = 'Ready: ' + r.width + 'x' + r.height + ' ' + (r.type === 'image/webp' ? 'WebP' : 'JPEG') + ', ' + window.PlaytaImage.formatBytes(r.bytes) + '. Press Save.';
+      }).catch(function(err) { logoNote.textContent = err.message || 'Could not read this picture.'; });
+    });
+
     /* ── Match formats editor (matchFormats) ── */
     var formatsBox = document.getElementById('gmFormats');
     function formatRowHtml(f) {
@@ -1804,7 +1834,7 @@
       var name    = (document.getElementById('gmName')||{}).value.trim();
       var status  = (document.getElementById('gmStatus')||{}).value;
       var desc    = (document.getElementById('gmDesc')||{}).value.trim();
-      var logoUrl = (document.getElementById('gmLogoUrl')||{}).value.trim();
+      var logoUrl = (document.getElementById('gmLogoUrl')||{}).value.trim() || uploadedLogo;
       var order   = parseInt((document.getElementById('gmOrder')||{}).value)||99;
       var badge   = (document.getElementById('gmBadge')||{}).value.trim();
       var color   = (document.getElementById('gmBadgeColor')||{}).value;
@@ -1840,6 +1870,7 @@
       });
       if(formatErr) { if(errEl){errEl.textContent=formatErr;errEl.classList.remove('hidden');} return; }
       var matchFormats = GF.normalizeFormats(rawFormats);
+      var rulesLines = GF.normalizeRules((document.getElementById('gmRules')||{}).value);
       var maps = GF.normalizeMaps((document.getElementById('gmMaps')||{}).value);
       if(!maps.length) maps = GF.defaultMapsFor({id: game ? game.id : '', slug: '', name: name});
 
@@ -1849,11 +1880,11 @@
       if(game) {
         var idx = games.findIndex(function(g){return g.id===game.id;});
         if(idx>=0) {
-          games[idx] = Object.assign(games[idx], {name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug,registrationFields,matchFormats,maps});
+          games[idx] = Object.assign(games[idx], {name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug,registrationFields,matchFormats,maps,rules:rulesLines});
         }
         showToast('✅ "'+name+'" updated','success');
       } else {
-        games.push({id:'GAME-'+Date.now(),name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug,registrationFields,matchFormats,maps,createdAt:Date.now()});
+        games.push({id:'GAME-'+Date.now(),name,status,description:desc,logoUrl:logoUrl||null,order,badgeText:badge||null,badgeColor:badge?color:null,enabled,slug,registrationFields,matchFormats,maps,rules:rulesLines,createdAt:Date.now()});
         showToast('✅ "'+name+'" created','success');
       }
 

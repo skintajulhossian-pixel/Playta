@@ -1059,6 +1059,9 @@
         '<td style="color:var(--t1)">' + slots + '</td>' +
         '<td><span class="badge badge-' + status + '">' + status + '</span></td>' +
         '<td><div class="action-btns">' +
+          '<button class="action-btn" title="Duplicate match" onclick="duplicateMatch(\'' + esc(m.id) + '\')">' +
+            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+          '</button>' +
           '<button class="action-btn" title="Edit" onclick="editMatch(\'' + esc(m.id) + '\')">' +
             '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>' +
           '</button>' +
@@ -1100,6 +1103,7 @@
     updateNavCounts();
     renderMatchesTable(allMatches);
     showToast('Match deleted', 'error');
+    logAudit('MATCH_DELETED', (lsGet(SESSION_KEY)||{}).email, (lsGet(SESSION_KEY)||{}).role, 'Deleted ' + id, true);
   };
 
   /* ─────────────────────────────────────────
@@ -1113,6 +1117,10 @@
     var saveBtn  = document.getElementById('saveMatchBtn');
 
     if (!modal) return;
+    /* This runs every time the Matches tab opens. Bind only once, otherwise one
+       tap on Save would create the same match several times. */
+    if (modal.getAttribute('data-bound') === '1') return;
+    modal.setAttribute('data-bound', '1');
 
     /* Set today's date */
     var dateInput = document.getElementById('mfDate');
@@ -1222,10 +1230,40 @@
     if (gameSel) gameSel.addEventListener('change', refreshGameForm);
     if (catSelect) catSelect.addEventListener('change', refreshGameForm);
 
+    var dupFrom = null;     /* id of the match being duplicated (for the log) */
     function openModal()  { fillGameSelect(); modal.classList.remove('hidden'); }
-    function closeModal() { modal.classList.add('hidden'); }
+    function closeModal() { modal.classList.add('hidden'); dupFrom = null; }
 
-    if (openBtn)   openBtn.addEventListener('click', openModal);
+    /* One-click Duplicate Match: opens the form filled like an existing match.
+       Date + time are cleared, so the admin only picks the new date/time
+       (and changes room details or slots if needed). */
+    window.duplicateMatch = function(id) {
+      var src = null;
+      for (var i = 0; i < allMatches.length; i++) if (allMatches[i].id === id) src = allMatches[i];
+      if (!src) { showToast('Match not found', 'error'); return; }
+      fillGameSelect();
+      function put(elId, val) { var el = document.getElementById(elId); if (el && val !== undefined && val !== null) el.value = val; }
+      put('mfGame', src.gameId || 'GAME-FF');
+      refreshGameForm();
+      put('mfCategory', src.category || 'daily');
+      refreshGameForm();
+      put('mfType', src.matchType);
+      put('mfMap', src.map);
+      put('mfEntry', src.entryFee || 0);
+      put('mfPrize', src.prizePool || 0);
+      put('mfKillReward', src.perKill || 0);
+      put('mfRules', src.rules || '');
+      put('mfRoomId', '');
+      put('mfRoomPass', '');
+      put('mfStreamUrl', '');
+      put('mfDate', '');
+      put('mfTime', '');
+      dupFrom = src.id;
+      modal.classList.remove('hidden');
+      showToast('Pick the new date and time, then press Save', 'success');
+    };
+
+    if (openBtn)   openBtn.addEventListener('click', function() { dupFrom = null; openModal(); });
     if (closeBtn)  closeBtn.addEventListener('click', closeModal);
     if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
 
@@ -1235,6 +1273,7 @@
 
     if (saveBtn) {
       saveBtn.addEventListener('click', function() {
+        var wasDup = dupFrom;      /* closeModal() below clears dupFrom, so keep it for the log */
         var category= document.getElementById('mfCategory').value;
         var type    = document.getElementById('mfType').value;
         var map     = document.getElementById('mfMap').value;
@@ -1293,7 +1332,7 @@
         closeModal();
         var streamMsg = streamUrl ? ' 🔴 Stream added' : '';
         showToast('Match created: ' + newMatch.id + streamMsg, 'success');
-        logAudit('MATCH_CREATED', (lsGet(SESSION_KEY)||{}).email, (lsGet(SESSION_KEY)||{}).role, 'Created ' + newMatch.id + ' (' + type + ' / ' + category + ')', true);
+        logAudit(wasDup ? 'MATCH_DUPLICATED' : 'MATCH_CREATED', (lsGet(SESSION_KEY)||{}).email, (lsGet(SESSION_KEY)||{}).role, (wasDup ? 'Duplicated ' + wasDup + ' as ' : 'Created ') + newMatch.id + ' (' + gameName + ' / ' + type + ' / ' + category + ')', true);
       });
     }
   }
@@ -1583,8 +1622,19 @@
     var container = document.getElementById('auditLogContainer');
     if (!container) return;
 
+    /* "Match & money" = the operations log: matches, results, settlements,
+       disputes, withdrawals and refunds in one place. */
+    var filterEl = document.getElementById('auditFilter');
+    if (filterEl && !filterEl.getAttribute('data-bound')) {
+      filterEl.setAttribute('data-bound', '1');
+      filterEl.addEventListener('change', renderAuditLogs);
+    }
+    if (filterEl && filterEl.value === 'ops') {
+      logs = logs.filter(function(l) { return /^(MATCH_|RESULT_|DISPUTE_|WITHDRAWAL_|REFUND|SETTLE)/.test(String(l.action || '')); });
+    }
+
     if (logs.length === 0) {
-      container.innerHTML = '<p style="text-align:center;color:var(--t1);padding:30px">No audit logs yet.</p>';
+      container.innerHTML = '<p style="text-align:center;color:var(--t1);padding:30px">' + (filterEl && filterEl.value === 'ops' ? 'No match or money activity yet.' : 'No audit logs yet.') + '</p>';
       return;
     }
 
@@ -1592,7 +1642,13 @@
       'LOGIN_SUCCESS': '✅ Login Success',
       'LOGIN_FAIL':    '❌ Login Failed',
       'FORGOT_PW':     '🔐 Forgot Password',
-      'LOGOUT':        '🚪 Logout'
+      'LOGOUT':        '🚪 Logout',
+      'MATCH_CREATED':    '🎮 Match created',
+      'MATCH_DUPLICATED': '⧉ Match duplicated',
+      'MATCH_DELETED':    '🗑️ Match deleted',
+      'RESULT_SETTLEMENT':'💰 Winner settled',
+      'RESULT_REJECTED':  '⛔ Result rejected',
+      'DISPUTE_RESOLVED': '⚖️ Dispute resolved'
     };
 
     container.innerHTML =
@@ -2174,6 +2230,22 @@
     var addBtn=document.getElementById('addBannerBtn'),bModal=document.getElementById('bannerModal');
     if(addBtn)addBtn.onclick=function(){bModal.classList.remove('hidden');};
     ['closeBannerModal','cancelBannerModal'].forEach(function(id){var el=document.getElementById(id);if(el)el.onclick=function(){bModal.classList.add('hidden');};});
+    /* picture upload: made small, saved as WebP, put in the Image URL box */
+    var bFile = document.getElementById('bannerFile');
+    if (bFile && !bFile.getAttribute('data-bound')) {
+      bFile.setAttribute('data-bound', '1');
+      bFile.addEventListener('change', function() {
+        var f = bFile.files && bFile.files[0], note = document.getElementById('bannerFileNote'), prev = document.getElementById('bannerFilePreview');
+        if (!f) return;
+        if (!window.PlaytaImage) { note.textContent = 'Picture tools did not load. Refresh the page.'; return; }
+        note.textContent = 'Making the picture small…';
+        window.PlaytaImage.compress(f, { maxW: 1000, maxH: 520, maxBytes: 160 * 1024 }).then(function(r) {
+          document.getElementById('bannerUrl').value = r.dataUrl;
+          prev.src = r.dataUrl; prev.style.display = 'block';
+          note.textContent = 'Ready: ' + r.width + 'x' + r.height + ' ' + (r.type === 'image/webp' ? 'WebP' : 'JPEG') + ', ' + window.PlaytaImage.formatBytes(r.bytes) + '.';
+        }).catch(function(err) { note.textContent = err.message || 'Could not read this picture.'; });
+      });
+    }
     var saveBtn=document.getElementById('saveBannerBtn');
     if(saveBtn)saveBtn.onclick=function(){
       var title=(document.getElementById('bannerTitle')||{}).value.trim();
