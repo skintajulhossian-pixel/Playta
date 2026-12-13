@@ -357,6 +357,43 @@ function currentUsername() {
   } catch (e) { return ''; }
 }
 
+/* ─── Saved registrations (playta_registrations) ───────────
+   Every successful join is saved here, so it is still there after a refresh
+   and My Matches can show it. With Firebase this becomes a server record. */
+function readRegs() {
+  try {
+    const r = JSON.parse(localStorage.getItem('playta_registrations') || '[]');
+    return Array.isArray(r) ? r.filter(x => x && typeof x === 'object') : [];
+  } catch (e) { return []; }
+}
+
+function writeRegs(list) {
+  try { localStorage.setItem('playta_registrations', JSON.stringify(list)); return true; }
+  catch (e) { return false; }
+}
+
+function myRegistration() {
+  const me = currentUsername();
+  if (!me || !activeMatchRef) return null;
+  return readRegs().find(r => r.matchId === activeMatchRef.id && r.username === me) || null;
+}
+
+/* Put the slots that were already booked (on this device) back on screen */
+function restoreBookedSlots() {
+  if (!activeMatchRef) return;
+  readRegs().filter(r => r.matchId === activeMatchRef.id && r.slot).forEach(r => {
+    if (r.slot.type === 'solo') {
+      const s = soloSlots.find(x => x.slotNumber === r.slot.number);
+      if (s) { s.status = 'joined'; s.registration = r; }
+    } else {
+      const t = teamSlots.find(x => x.teamNumber === r.slot.number);
+      if (t) { t.status = 'booked'; t.teamName = r.teamName; t.roster = r.players || []; t.registration = r; }
+    }
+  });
+}
+
+let isSubmitting = false;     // blocks a double tap on "Confirm & Pay"
+
 /* ─── Master render ───────────────────────── */
 function renderAll() {
   // Update header badge & fee text
@@ -452,6 +489,7 @@ function playerBlockHtml(i, size, saved) {
 }
 
 function openBookingModal(teamNumber, soloSlotNumber) {
+  if (myRegistration()) { showToast('You have already joined this match', 'error'); return; }
   const isSolo = soloSlotNumber !== undefined && soloSlotNumber !== null;
   activeTeamNumber = isSolo ? null : teamNumber;
   activeSoloSlot   = isSolo ? soloSlotNumber : null;
@@ -524,8 +562,17 @@ function collectPlayers(size) {
 }
 
 function confirmBooking() {
+  if (isSubmitting) return;                       // second tap while the first is running
   const isSolo = activeSoloSlot !== null;
   if (!isSolo && activeTeamNumber === null) return;
+  const payBtn = document.getElementById('confirmPayBtn');
+  isSubmitting = true;
+  payBtn.disabled = true;
+  try { runBooking(isSolo); }
+  finally { isSubmitting = false; payBtn.disabled = false; }
+}
+
+function runBooking(isSolo) {
 
   const size = isSolo ? 1 : currentFormat.teamSize;
   clearFieldErrors();
@@ -562,8 +609,25 @@ function confirmBooking() {
     return;
   }
 
-  /* 3. the registration payload (what Firebase will receive later) */
+  /* 3. the same UID / ID cannot be registered twice in the same match,
+        not even by another team (checked against the saved registrations) */
+  const takenBy = readRegs().filter(r => r.matchId === (activeMatchRef ? activeMatchRef.id : null));
+  for (const f of currentFields.filter(x => x.unique)) {
+    for (let i = 0; i < players.length; i++) {
+      const v = String(players[i][f.key] || '').toLowerCase();
+      if (!v) continue;
+      const clash = takenBy.some(r => (r.players || []).some(p => p.fields && String((p.fields[f.key] || '')).toLowerCase() === v));
+      if (clash) {
+        setFieldError(i, f.key, f.label + ' is already registered in this match');
+        showToast('This ' + f.label + ' is already registered in this match', 'error');
+        return;
+      }
+    }
+  }
+
+  /* 4. the registration payload (what Firebase will receive later) */
   const payload = {
+    id:        'REG-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase(),
     gameId:    currentGame.id,
     gameName:  currentGame.name || 'Free Fire Max',
     matchId:   activeMatchRef ? activeMatchRef.id : null,
@@ -578,6 +642,12 @@ function confirmBooking() {
 
   // TODO: open Razorpay checkout here.
   // Only mark the slot booked INSIDE Razorpay's success callback.
+  const list = readRegs();
+  list.push(payload);
+  if (!writeRegs(list)) {
+    showToast('Could not save your registration. Free some space on the phone and try again.', 'error');
+    return;
+  }
   if (isSolo) {
     const slot = soloSlots.find(s => s.slotNumber === activeSoloSlot);
     slot.status = 'joined';
@@ -667,6 +737,8 @@ function confirmBooking() {
       roster: []
     }));
   }
+
+  restoreBookedSlots();
 
   // Update header with real match data
   document.getElementById('jmMatchTitle').textContent = activeMatch.title;
