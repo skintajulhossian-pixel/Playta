@@ -298,7 +298,31 @@
     return own && own.length ? own : defaultMapsFor(game);
   }
 
+  /* ── match rules text (shown in the "Match Rules" box) ──
+     One rule per line. Admin edits it per game (Games -> Edit game). */
+  var RULES_PRESET = [
+    'Points: every kill earns the per-kill amount shown on the match. Rank prizes come from the prize pool.',
+    'Tie-breaker: if points are tied, more kills wins. If still tied, the better placement in the last round wins.',
+    'Join the room with the exact in-game name you registered. Do not share the room ID or password.'
+  ];
+
+  function normalizeRules(input) {
+    var lines = Array.isArray(input) ? input : String(input == null ? '' : input).split(/\r?\n/);
+    var out = [];
+    lines.forEach(function (l) {
+      var s = String(l == null ? '' : l).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      if (s && out.length < 12) out.push(s);
+    });
+    return out;
+  }
+
+  function rulesFor(game) {
+    var own = game && normalizeRules(game.rules);
+    return own && own.length ? own : clone(RULES_PRESET);
+  }
+
   window.PlaytaGameFields = {
+    RULES_PRESET: RULES_PRESET, normalizeRules: normalizeRules, rulesFor: rulesFor,
     MAX_FORMATS: MAX_FORMATS, MAX_MAPS: MAX_MAPS,
     normalizeFormats: normalizeFormats, defaultFormatsFor: defaultFormatsFor, formatsFor: formatsFor, findFormat: findFormat,
     normalizeMaps: normalizeMaps, defaultMapsFor: defaultMapsFor, mapsFor: mapsFor,
