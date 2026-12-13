@@ -10,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadUserSession();        /* ← Load session data into profile UI */
   restoreSavedProfile();    /* ← Bring back the saved Free Fire UID / name (needs js/teams.js) */
   initSplashScreen();
+  applyAdminBanners();      /* ← extra Home slides from Admin → Content → Banners */
   initHeroCarousel();
   applyAdminGames();        /* ← Build game tiles from Admin Panel → Games (falls back to static tiles) */
   initGameSwitcher();
@@ -491,7 +492,7 @@ function initEligibilityModal() {
   const heroTrack = document.getElementById('heroTrack');
   if (heroTrack) {
     heroTrack.addEventListener('pointerdown', (e) => { downX = e.clientX; });
-    Array.from(heroTrack.children).forEach((slide) => {
+    Array.from(heroTrack.children).filter((slide) => !slide.dataset.adminBanner).forEach((slide) => {
       slide.addEventListener('click', (e) => {
         if (downX !== null && Math.abs(e.clientX - downX) > 10) return;
         openModal();
@@ -1198,7 +1199,53 @@ function loadAdminMatches() {
    All render functions use this instead of raw `tournaments`.
    ─────────────────────────────────────────────────────── */
 function getAllTournaments() {
-  return [...tournaments, ...loadAdminMatches()];
+  const regs = readRegistrations();
+  const me = currentUsername();
+  return [...tournaments, ...loadAdminMatches()].map((t) => {
+    const forMatch = regs.filter((r) => r.matchId === t.matchId);
+    if (!forMatch.length) return t;
+    const mine = !!me && forMatch.some((r) => r.username === me);
+    const players = forMatch.reduce((n, r) => n + (Array.isArray(r.players) ? r.players.length : 1), 0);
+    /* a copy: the real joined / not joined state comes from the saved registrations */
+    return Object.assign({}, t, { isJoined: !!t.isJoined || mine, joinedSlots: (t.joinedSlots || 0) + players });
+  });
+}
+
+/* Registrations saved by join.html (playta_registrations):
+   { id, username, matchId, gameId, gameName, matchType, slot, teamName, players, createdAt } */
+function readRegistrations() {
+  try {
+    const r = JSON.parse(localStorage.getItem('playta_registrations') || '[]');
+    return Array.isArray(r) ? r.filter((x) => x && typeof x === 'object' && x.matchId) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function currentUsername() {
+  try {
+    const s = JSON.parse(localStorage.getItem('playta_user_sess') || 'null');
+    return s && s.loggedIn ? String(s.username || s.name || '').trim() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function escHtml(str) {
+  return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/* game of a match (admin list) + its name and icon for the cards */
+function gameOfMatch(t) {
+  const id = t.gameId || 'GAME-FF';
+  return (readAdminGames() || []).find((g) => g.id === id) || null;
+}
+function matchGameName(t) {
+  return t.gameName || (gameOfMatch(t) || {}).name || 'Free Fire Max';
+}
+function matchGameLogo(t) {
+  const g = gameOfMatch(t);
+  return g && g.logoUrl ? resolveGameLogo(g.logoUrl) : 'images/ff-icon.png';
 }
 
 /* Formats milliseconds remaining as "02h 15m 30s", or "LIVE"
@@ -1258,8 +1305,8 @@ function buildFreeMatchCard(t) {
       <article class="match-card" data-match-id="${t.matchId}" data-starts-at="${t.startsAt}">
         <div class="match-card-top">
           <div class="match-card-id">
-            <img src="images/ff-icon.png" alt="" class="match-card-logo">
-            <span class="match-card-name">Free Fire Max - Match ${t.matchId}</span>
+            <img src="${escHtml(matchGameLogo(t))}" alt="" class="match-card-logo">
+            <span class="match-card-name">${escHtml(matchGameName(t))} - Match ${escHtml(t.matchId)}</span>
           </div>
           <span class="match-type-tag">${t.type}</span>
         </div>
@@ -1298,6 +1345,8 @@ function buildFreeMatchCard(t) {
           </button>
         </div>
 
+        <button type="button" class="match-rules-btn" data-match-id="${escHtml(t.matchId)}">Match Rules</button>
+
         ${renderRoomBox(t)}
       </article>
     `;
@@ -1319,8 +1368,8 @@ function buildPaidMatchCard(t) {
       <article class="match-card" data-match-id="${t.matchId}" data-starts-at="${t.startsAt}">
         <div class="match-card-top">
           <div class="match-card-id">
-            <img src="images/ff-icon.png" alt="" class="match-card-logo">
-            <span class="match-card-name">Free Fire Max - Match ${t.matchId}</span>
+            <img src="${escHtml(matchGameLogo(t))}" alt="" class="match-card-logo">
+            <span class="match-card-name">${escHtml(matchGameName(t))} - Match ${escHtml(t.matchId)}</span>
           </div>
           <span class="match-type-tag">${t.type}</span>
         </div>
@@ -1360,6 +1409,8 @@ function buildPaidMatchCard(t) {
             <span class="join-btn-fee">${formatUnits(t.entryFee)}</span><span class="join-btn-sep">|</span>${btn.label}
           </button>
         </div>
+
+        <button type="button" class="match-rules-btn" data-match-id="${escHtml(t.matchId)}">Match Rules</button>
 
         ${renderRoomBox(t)}
       </article>
@@ -1628,28 +1679,36 @@ function renderResultsTab() {
   `).join('');
 }
 
-function renderMyMatches() {
-  const listEl = document.getElementById('mmUpcomingList');
-  if (!listEl) return;
+/* Where this player's slot is: "Team 5 · Wolves" or "Solo slot #12" */
+function myRegistrationLine(m) {
+  const me = currentUsername();
+  const reg = readRegistrations().find((r) => r.matchId === m.matchId && r.username === me);
+  if (!reg || !reg.slot) return '';
+  if (reg.slot.type === 'solo') return 'Solo slot #' + reg.slot.number;
+  return 'Team ' + reg.slot.number + (reg.teamName ? ' · ' + reg.teamName : '');
+}
 
-  const completedIds = completedMatches.map(({ match }) => match.matchId);
-  const registered = tournaments.filter((t) => t.isJoined && !completedIds.includes(t.matchId));
+const LIVE_WINDOW_MS = 3 * 60 * 60 * 1000;   /* after 3 h without a result: "Result pending" */
 
-  if (registered.length === 0) {
-    listEl.innerHTML = '<p class="mm-empty">You haven\'t registered for any match yet. Join a tournament from the Free Fire Max list!</p>';
-  } else {
-    listEl.innerHTML = registered.map((m) => `
-      <article class="t-card" data-match-id="${m.matchId}">
+function myMatchCardHtml(m, state) {
+  const isDemo = tournaments.some((t) => t.matchId === m.matchId);
+  const slotLine = myRegistrationLine(m);
+  const badge = state === 'live'
+    ? ((Date.now() - m.startsAt) < LIVE_WINDOW_MS ? 'LIVE' : 'Result pending')
+    : 'Registered';
+  return `
+      <article class="t-card" data-match-id="${escHtml(m.matchId)}">
         <div class="t-card-top">
-          <div class="t-game-icon">🔥</div>
+          <div class="t-game-icon"><img src="${escHtml(matchGameLogo(m))}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit"></div>
           <div class="t-card-info">
-            <div class="t-name">Free Fire Max - Match ${m.matchId}</div>
-            <div class="t-time">${formatMatchTime(m.startsAt)}</div>
+            <div class="t-name">${escHtml(matchGameName(m))} - Match ${escHtml(m.matchId)}</div>
+            <div class="t-time">${escHtml(formatMatchTime(m.startsAt))}</div>
           </div>
-          <div class="t-mode">${m.type}</div>
+          <div class="t-mode">${escHtml(m.type)}</div>
         </div>
 
-        <div class="mm-card-title-row">${m.matchTitle}</div>
+        <div class="mm-card-title-row">${escHtml(m.matchTitle)}</div>
+        ${slotLine ? `<div class="mm-slot-line">${escHtml(slotLine)}</div>` : ''}
 
         <div class="t-stats">
           <div class="t-stat">
@@ -1662,24 +1721,173 @@ function renderMyMatches() {
           </div>
         </div>
 
-        <span class="mm-registered-badge">Registered</span>
+        <span class="mm-registered-badge ${state === 'live' ? 'is-live' : ''}">${escHtml(badge)}</span>
+        <button type="button" class="match-rules-btn" data-match-id="${escHtml(m.matchId)}">Match Rules</button>
 
         ${renderRoomBox(m)}
 
-        <button class="mm-simulate-btn" data-match-id="${m.matchId}">Simulate Match End (Demo)</button>
-      </article>
-    `).join('');
+        ${isDemo ? `<button class="mm-simulate-btn" data-match-id="${escHtml(m.matchId)}">Simulate Match End (Demo)</button>` : ''}
+      </article>`;
+}
 
+function renderMyMatches() {
+  const upEl = document.getElementById('mmUpcomingList');
+  const liveEl = document.getElementById('mmLiveList');
+  if (!upEl) return;
+
+  const completedIds = completedMatches.map(({ match }) => match.matchId);
+  const mine = getAllTournaments().filter((t) => t.isJoined && !completedIds.includes(t.matchId));
+  const now = Date.now();
+  const live = mine.filter((t) => t.startsAt <= now);
+  const upcoming = mine.filter((t) => t.startsAt > now);
+
+  upEl.innerHTML = upcoming.length
+    ? upcoming.map((m) => myMatchCardHtml(m, 'upcoming')).join('')
+    : '<p class="mm-empty">You haven\'t registered for any upcoming match yet. Pick a game on Home and join a tournament!</p>';
+  if (liveEl) {
+    liveEl.innerHTML = live.length
+      ? live.map((m) => myMatchCardHtml(m, 'live')).join('')
+      : '<p class="mm-empty">No match of yours is live right now.</p>';
+  }
+
+  [upEl, liveEl].forEach((listEl) => {
+    if (!listEl) return;
     listEl.querySelectorAll('.mm-simulate-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const match = tournaments.find((t) => t.matchId === btn.dataset.matchId);
         if (match) simulateMatchEnd(match);
       });
     });
-  }
-
-  bindRoomBoxEvents(listEl);
+    bindRoomBoxEvents(listEl);
+  });
   renderResultsTab();
+}
+
+/* ───────────────────────────────
+   MATCH RULES  (the "Match Rules" button on every match card)
+   Shows map, mode, entry, prize, the game's rules (Admin -> Games)
+   and the fixed fair-play list. Built here, no markup needed in index.html.
+─────────────────────────────── */
+const FAIR_PLAY_RULES = [
+  'No hacks, cheats, scripts or any unfair help.',
+  'No team-ups with other squads, ghosting or stream sniping.',
+  'Upload only real, unedited result screenshots.',
+  'Do not share the room ID or password with anyone.',
+  'Admin decisions on results and disputes are final.'
+];
+
+function ensureRulesModal() {
+  let m = document.getElementById('rulesModal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.id = 'rulesModal';
+  m.innerHTML =
+    '<div class="modal-box">' +
+      '<button type="button" class="modal-close-x" id="rulesCloseX" aria-label="Close">&times;</button>' +
+      '<h2 class="modal-title">Match Rules</h2>' +
+      '<div id="rulesBody"></div>' +
+      '<button type="button" class="modal-close-btn" id="rulesCloseBtn">Got it</button>' +
+    '</div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t === m || (t.closest && (t.closest('#rulesCloseX') || t.closest('#rulesCloseBtn')))) m.classList.remove('show');
+  });
+  return m;
+}
+
+function openRulesModal(matchId) {
+  const t = getAllTournaments().find((x) => x.matchId === matchId);
+  if (!t) return;
+  const GF = window.PlaytaGameFields;
+  const game = gameOfMatch(t) || { id: t.gameId || 'GAME-FF' };
+  const gameRules = GF ? GF.rulesFor(game) : [];
+
+  const size = Number(t.teamSize), slots = Number(t.slotCount);
+  const format = size >= 1 && slots >= 1
+    ? (size === 1 ? slots + ' players' : slots + ' teams of ' + size)
+    : '';
+  const mapName = t.mapName || (String(t.matchTitle || '').match(/-\s*([A-Za-z ]+?)\s*Map/i) || [])[1] || '';
+
+  const rows = [
+    ['Game', matchGameName(t)],
+    ['Mode', t.type + (format ? ' · ' + format : '')],
+    ['Map', mapName || '—'],
+    ['Entry fee', t.entryFee > 0 ? formatUnits(t.entryFee) + ' per player' : 'Free'],
+    ['Prize pool', formatUnits(t.totalPrizePool)],
+    ['Per kill', formatUnits(t.perKillPrize)]
+  ].map(([k, v]) => '<div class="rules-row"><span>' + escHtml(k) + '</span><b>' + escHtml(v) + '</b></div>').join('');
+
+  const matchNote = t.matchTitle ? '<div class="rules-note">' + escHtml(t.matchTitle) + '</div>' : '';
+  const list = (items) => '<ul class="rules-list">' + items.map((i) => '<li>' + escHtml(i) + '</li>').join('') + '</ul>';
+
+  const modal = ensureRulesModal();      /* creates the box the first time */
+  document.getElementById('rulesBody').innerHTML =
+    '<div class="rules-grid">' + rows + '</div>' + matchNote +
+    '<div class="profile-label">Points &amp; tie-breaker</div>' + list(gameRules) +
+    '<div class="profile-label">Fair play</div>' + list(FAIR_PLAY_RULES);
+  modal.classList.add('show');
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('.match-rules-btn') : null;
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openRulesModal(btn.getAttribute('data-match-id'));
+});
+
+/* ───────────────────────────────
+   ADMIN BANNERS on the Home slider
+   Admin -> Content -> Banners. Active ones are added after the 3 team
+   banners. A tap opens the banner's link (https://... or #matches).
+─────────────────────────────── */
+function safeBannerImage(url) {
+  const u = String(url || '').trim();
+  if (!u) return '';
+  if (/^data:image\/(webp|png|jpe?g|gif);base64,[a-z0-9+/=]+$/i.test(u)) return u;
+  if (/^https:\/\//i.test(u) && !/[\s"'()<>\\]/.test(u)) return u;
+  return '';
+}
+
+function applyAdminBanners() {
+  const track = document.getElementById('heroTrack');
+  const dots = document.getElementById('heroDots');
+  if (!track || !dots) return;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('playta_banners') || '[]'); } catch (e) { list = []; }
+  if (!Array.isArray(list)) return;
+
+  const today = new Date().toISOString().slice(0, 10);
+  list
+    .filter((b) => b && b.enabled && safeBannerImage(b.imageUrl) &&
+      (!b.scheduledFrom || b.scheduledFrom <= today) && (!b.scheduledTo || b.scheduledTo >= today))
+    .sort((x, y) => (x.order || 99) - (y.order || 99))
+    .slice(0, 5)
+    .forEach((b) => {
+      const slide = document.createElement('div');
+      slide.className = 'hero-slide';
+      slide.dataset.adminBanner = '1';
+      slide.style.backgroundImage = 'url("' + safeBannerImage(b.imageUrl) + '")';
+      slide.setAttribute('role', 'link');
+      slide.setAttribute('aria-label', String(b.title || 'Banner'));
+      const dest = String(b.destination || '').trim();
+      let downX = null;
+      slide.addEventListener('pointerdown', (e) => { downX = e.clientX; });
+      slide.addEventListener('click', (e) => {
+        if (downX !== null && Math.abs(e.clientX - downX) > 10) return;   /* a swipe, not a tap */
+        if (/^https:\/\//i.test(dest)) window.open(dest, '_blank', 'noopener');
+        else if (/^#(home|matches|leaderboard|wallet|profile)$/i.test(dest)) {
+          const nav = document.querySelector('.bottom-nav [data-page="' + dest.slice(1).toLowerCase() + '"]');
+          if (nav) nav.click();
+        }
+      });
+      track.appendChild(slide);
+      const dot = document.createElement('span');
+      dot.className = 'hero-dot';
+      dots.appendChild(dot);
+    });
 }
 
 /* ── Shared 3-state Room ID/Password box ──
@@ -1800,6 +2008,8 @@ function initMyMatchesSubtabs() {
 function initMyMatches() {
   renderMyMatches();
   initMyMatchesSubtabs();
+  /* a match moves from Upcoming to Live by itself when its time comes */
+  setInterval(renderMyMatches, 30000);
 }
 
 /* Single global heartbeat: ticks every visible countdown timer
