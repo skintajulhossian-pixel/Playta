@@ -1092,10 +1092,6 @@
     if (filter) filter.addEventListener('change', filterMatches);
   }
 
-  window.editMatch = function(id) {
-    showToast('Edit match: ' + id + ' — coming soon', 'success');
-  };
-
   window.deleteMatch = function(id) {
     if (!confirm('Delete match ' + id + '?')) return;
     allMatches = allMatches.filter(function(m) { return m.id !== id; });
@@ -1231,8 +1227,99 @@
     if (catSelect) catSelect.addEventListener('change', refreshGameForm);
 
     var dupFrom = null;     /* id of the match being duplicated (for the log) */
+    var editingId = null;   /* id of the match being edited (null = creating a new one) */
+    var modalTitle = modal.querySelector('.modal-header h3');
+
+    function putVal(elId, val) {
+      var el = document.getElementById(elId);
+      if (el && val !== undefined && val !== null) el.value = val;
+    }
+
+    /* Create mode: everything open. Edit mode: Game and Match Type are locked
+       (players may already hold slots of that format). */
+    function setMode(editId) {
+      editingId = editId || null;
+      if (modalTitle) modalTitle.textContent = editingId ? 'Edit Match ' + editingId : 'Create New Match';
+      if (saveBtn) saveBtn.textContent = editingId ? 'Save Changes' : 'Create Match';
+      if (gameSel) gameSel.disabled = !!editingId;
+      if (typeSel) typeSel.disabled = !!editingId;
+      var entryEl = document.getElementById('mfEntry');
+      if (entryEl) { entryEl.disabled = false; entryEl.title = ''; }
+    }
+
+    /* back to a clean empty form (after Edit / Duplicate) */
+    function resetForm() {
+      Array.prototype.forEach.call(modal.querySelectorAll('.modal-body input, .modal-body textarea'), function(el) {
+        el.value = el.defaultValue;
+      });
+      putVal('mfDate', new Date().toISOString().split('T')[0]);
+      putVal('mfTime', '');
+      putVal('mfRevealMins', '10');
+    }
+
+    function matchHasPlayers(m) {
+      if (Number(m.joinedSlots) > 0) return true;
+      var regs = [];
+      try { regs = JSON.parse(localStorage.getItem('playta_registrations') || '[]'); } catch (e) { regs = []; }
+      return Array.isArray(regs) && regs.some(function(r) { return r && r.matchId === m.id; });
+    }
+
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
     function openModal()  { fillGameSelect(); modal.classList.remove('hidden'); }
-    function closeModal() { modal.classList.add('hidden'); dupFrom = null; }
+    function closeModal() {
+      var wasSpecial = !!(editingId || dupFrom);
+      modal.classList.add('hidden');
+      dupFrom = null;
+      setMode(null);
+      if (wasSpecial) resetForm();
+    }
+
+    /* Edit an existing match: open the form filled with its data.
+       Main use: add or change the Room ID / Password after the match is made. */
+    window.editMatch = function(id) {
+      var m = null;
+      for (var i = 0; i < allMatches.length; i++) if (allMatches[i].id === id) m = allMatches[i];
+      if (!m) { showToast('Match not found', 'error'); return; }
+      dupFrom = null;
+      setMode(null);
+      fillGameSelect();
+      var gid = m.gameId || 'GAME-FF';
+      if (gameSel && !Array.prototype.some.call(gameSel.options, function(o) { return o.value === gid; })) {
+        gameSel.insertAdjacentHTML('beforeend', '<option value="' + esc(gid) + '">' + esc(m.gameName || gid) + '</option>');
+      }
+      putVal('mfGame', gid);
+      refreshGameForm();
+      putVal('mfCategory', m.category || 'daily');
+      refreshGameForm();
+      /* the match's own type might not be in the game's list any more */
+      if (typeSel && !Array.prototype.some.call(typeSel.options, function(o) { return o.value === m.matchType; })) {
+        typeSel.insertAdjacentHTML('beforeend', '<option value="' + esc(m.matchType) + '">' + esc(m.matchType) + '</option>');
+      }
+      putVal('mfType', m.matchType);
+      if (mapSel && m.map && !Array.prototype.some.call(mapSel.options, function(o) { return o.value === m.map; })) {
+        mapSel.insertAdjacentHTML('beforeend', '<option>' + esc(m.map) + '</option>');
+      }
+      putVal('mfMap', m.map);
+      putVal('mfEntry', m.entryFee || 0);
+      putVal('mfPrize', m.prizePool || 0);
+      putVal('mfKillReward', m.perKill || 0);
+      putVal('mfStreamUrl', m.streamUrl || '');
+      putVal('mfRules', m.rules || '');
+      putVal('mfRoomId', m.roomId || '');
+      putVal('mfRoomPass', m.roomPass || '');
+      putVal('mfRevealMins', String(m.roomRevealMins || 10));
+      var dt = new Date(m.date);
+      putVal('mfDate', dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()));
+      putVal('mfTime', pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()));
+      setMode(id);
+      if (matchHasPlayers(m)) {
+        var entryEl = document.getElementById('mfEntry');
+        entryEl.disabled = true;
+        entryEl.title = 'Players have already joined, so the entry fee cannot change.';
+      }
+      modal.classList.remove('hidden');
+    };
 
     /* One-click Duplicate Match: opens the form filled like an existing match.
        Date + time are cleared, so the admin only picks the new date/time
@@ -1241,8 +1328,9 @@
       var src = null;
       for (var i = 0; i < allMatches.length; i++) if (allMatches[i].id === id) src = allMatches[i];
       if (!src) { showToast('Match not found', 'error'); return; }
+      setMode(null);
       fillGameSelect();
-      function put(elId, val) { var el = document.getElementById(elId); if (el && val !== undefined && val !== null) el.value = val; }
+      var put = putVal;
       put('mfGame', src.gameId || 'GAME-FF');
       refreshGameForm();
       put('mfCategory', src.category || 'daily');
@@ -1256,6 +1344,7 @@
       put('mfRoomId', '');
       put('mfRoomPass', '');
       put('mfStreamUrl', '');
+      put('mfRevealMins', String(src.roomRevealMins || 10));
       put('mfDate', '');
       put('mfTime', '');
       dupFrom = src.id;
@@ -1263,7 +1352,7 @@
       showToast('Pick the new date and time, then press Save', 'success');
     };
 
-    if (openBtn)   openBtn.addEventListener('click', function() { dupFrom = null; openModal(); });
+    if (openBtn)   openBtn.addEventListener('click', function() { dupFrom = null; setMode(null); openModal(); });
     if (closeBtn)  closeBtn.addEventListener('click', closeModal);
     if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
 
@@ -1274,6 +1363,7 @@
     if (saveBtn) {
       saveBtn.addEventListener('click', function() {
         var wasDup = dupFrom;      /* closeModal() below clears dupFrom, so keep it for the log */
+        var wasEdit = editingId;
         var category= document.getElementById('mfCategory').value;
         var type    = document.getElementById('mfType').value;
         var map     = document.getElementById('mfMap').value;
@@ -1286,9 +1376,43 @@
         var roomId    = document.getElementById('mfRoomId').value;
         var roomPas   = document.getElementById('mfRoomPass').value;
         var streamUrl = (document.getElementById('mfStreamUrl') || {}).value.trim();
+        var revealMins = parseInt((document.getElementById('mfRevealMins') || {}).value, 10) || 10;
 
         if (!prize) { showToast('Enter a prize pool', 'error'); return; }
         if (!dateV) { showToast('Select a match date', 'error'); return; }
+
+        /* ── EDIT: update the same match, keep its id, game, format and joined players ── */
+        if (wasEdit) {
+          var cur = null;
+          for (var ei = 0; ei < allMatches.length; ei++) if (allMatches[ei].id === wasEdit) cur = allMatches[ei];
+          if (!cur) { showToast('Match not found', 'error'); closeModal(); return; }
+          var newDate = new Date(dateV + (timeV ? 'T' + timeV : 'T18:00')).getTime();
+          var changes = [];
+          function setField(key, val, label) {
+            if (String(cur[key] === undefined || cur[key] === null ? '' : cur[key]) !== String(val === null ? '' : val)) {
+              cur[key] = val;
+              changes.push(label);
+            }
+          }
+          setField('category', category, 'category');
+          setField('map', map, 'map');
+          setField('perKill', kill, 'per kill reward');
+          if (!matchHasPlayers(cur)) setField('entryFee', entry, 'entry fee');
+          setField('prizePool', prize, 'prize pool');
+          setField('date', newDate, 'date/time');
+          setField('rules', rules || (map + ' Map | Screen Recording Mandatory'), 'rules');
+          setField('streamUrl', streamUrl || null, 'stream link');
+          setField('roomId', roomId, 'room ID');
+          setField('roomPass', roomPas, 'room password');
+          setField('roomRevealMins', revealMins, 'room reveal time');
+          lsSet(MATCHES_KEY, allMatches);
+          renderMatchesTable(allMatches);
+          closeModal();
+          showToast(changes.length ? 'Match updated: ' + changes.join(', ') : 'No changes to save', 'success');
+          /* the log names what changed, never the password itself */
+          if (changes.length) logAudit('MATCH_EDITED', (lsGet(SESSION_KEY)||{}).email, (lsGet(SESSION_KEY)||{}).role, 'Edited ' + wasEdit + ': ' + changes.join(', '), true);
+          return;
+        }
 
         /* the game + its format decide the team size and number of slots */
         var gameId   = gameSel ? gameSel.value : 'GAME-FF';
@@ -1322,6 +1446,7 @@
           rules:       rules || (map + ' Map | Screen Recording Mandatory'),
           roomId:      roomId,
           roomPass:    roomPas,
+          roomRevealMins: revealMins,
           streamUrl:   streamUrl || null
         };
 
@@ -1646,6 +1771,7 @@
       'MATCH_CREATED':    '🎮 Match created',
       'MATCH_DUPLICATED': '⧉ Match duplicated',
       'MATCH_DELETED':    '🗑️ Match deleted',
+      'MATCH_EDITED':     '✏️ Match edited',
       'RESULT_SETTLEMENT':'💰 Winner settled',
       'RESULT_REJECTED':  '⛔ Result rejected',
       'DISPUTE_RESOLVED': '⚖️ Dispute resolved'

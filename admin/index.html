@@ -1309,6 +1309,17 @@
           <input type="text" class="mf-input" id="mfRoomPass" placeholder="Enter room password">
         </div>
       </div>
+      <div class="mf-group full">
+        <label>Show Room ID &amp; Password to joined players <span style="color:var(--t1);font-weight:400">(before match start)</span></label>
+        <select class="mf-input" id="mfRevealMins">
+          <option value="1">1 minute before</option>
+          <option value="5">5 minutes before</option>
+          <option value="10" selected>10 minutes before</option>
+          <option value="15">15 minutes before</option>
+          <option value="30">30 minutes before</option>
+        </select>
+        <p style="font-size:11px;color:var(--t1);margin-top:5px">Only players who joined can see it. You can add or change the room details later with the Edit button.</p>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn-cancel" id="cancelMatchBtn">Cancel</button>
