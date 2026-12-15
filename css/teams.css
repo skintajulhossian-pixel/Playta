@@ -476,3 +476,11 @@
 #rulesModal .rules-list { margin: 0 0 14px 18px; padding: 0; }
 #rulesModal .rules-list li { font-size: 13px; line-height: 1.5; color: var(--text-1); margin-bottom: 5px; }
 #rulesModal .modal-close-btn { margin-top: 6px; }
+
+/* room box: admin has not added the room details yet */
+.mm-room-note {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-1);
+  padding: 2px 0;
+}
