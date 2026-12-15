@@ -1183,6 +1183,7 @@ function loadAdminMatches() {
       category:       m.category   || 'daily',
       roomId:         m.roomId     || '',
       roomPassword:   m.roomPass   || '',
+      roomRevealMins: Number(m.roomRevealMins) || 0,
       gameId:         m.gameId     || 'GAME-FF',
       gameName:       m.gameName   || '',
       teamSize:       m.teamSize   || 0,
@@ -1908,22 +1909,34 @@ function renderRoomBox(m) {
       </div>`;
   }
 
-  return `
-    <div class="mm-room-box state-joined" id="room-${roomKey}" data-match-id="${m.matchId}" data-starts-at="${m.startsAt}" data-joined="true">
-      <div class="mm-room-locked">
-        <span class="mm-room-lock-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-        <span class="mm-room-locked-text">You are registered! Room details will be revealed exactly 1 minute before the match.</span>
-      </div>
-      <div class="mm-room-unlocked">
+  /* How many minutes before the start the details appear (admin sets it per
+     match; the demo matches keep the old 1 minute). */
+  const revealMins = Number(m.roomRevealMins) > 0 ? Number(m.roomRevealMins) : 1;
+  const revealText = revealMins === 1 ? 'exactly 1 minute' : revealMins + ' minutes';
+  const hasRoom = !!(String(m.roomId || '').trim() || String(m.roomPassword || '').trim());
+
+  /* the open part: values + Copy button, or a plain note while the admin has not added the room yet */
+  const openPart = hasRoom
+    ? `
         <div class="mm-room-row">
           <span class="mm-room-label">Room ID</span>
-          <span class="mm-room-value">${m.roomId}</span>
+          <span class="mm-room-value">${escHtml(m.roomId || '—')}</span>
         </div>
         <div class="mm-room-row">
           <span class="mm-room-label">Password</span>
-          <span class="mm-room-value">${m.roomPassword}</span>
+          <span class="mm-room-value">${escHtml(m.roomPassword || '—')}</span>
         </div>
-        <button class="mm-copy-btn" data-room-id="${m.roomId}" data-room-password="${m.roomPassword}">Copy Room Details</button>
+        <button type="button" class="mm-copy-btn" data-room-id="${escHtml(m.roomId || '')}" data-room-password="${escHtml(m.roomPassword || '')}">Copy Room Details</button>`
+    : `
+        <div class="mm-room-note">Room ID &amp; Password are not added yet. The admin will add them soon. Check this page again in a few minutes.</div>`;
+
+  return `
+    <div class="mm-room-box state-joined" id="room-${roomKey}" data-match-id="${escHtml(m.matchId)}" data-starts-at="${m.startsAt}" data-reveal-ms="${revealMins * 60000}" data-joined="true">
+      <div class="mm-room-locked">
+        <span class="mm-room-lock-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+        <span class="mm-room-locked-text">You are registered! Room details will be revealed ${revealText} before the match.</span>
+      </div>
+      <div class="mm-room-unlocked">${openPart}
       </div>
     </div>`;
 }
@@ -1966,9 +1979,9 @@ function checkRoomUnlocks() {
   document.querySelectorAll('.mm-room-box[data-joined="true"]').forEach((box) => {
     const startsAt = Number(box.dataset.startsAt);
     const timeLeft = startsAt - Date.now();
-    const oneMinute = 60 * 1000;
+    const revealMs = Number(box.dataset.revealMs) || 60 * 1000;
 
-    box.classList.toggle('unlocked', timeLeft <= oneMinute);
+    box.classList.toggle('unlocked', timeLeft <= revealMs);
   });
 }
 
